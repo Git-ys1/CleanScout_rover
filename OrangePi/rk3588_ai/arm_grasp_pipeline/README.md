@@ -1,5 +1,7 @@
 # D435 + RKNN YOLO11 动态闭环抓取
 
+> 本页的阶段门控针对原动态状态机。C-6.0.0 另收录交付方的预设、手动、外置相机与跟随实验，**这些入口不共享全部保护条件**，包括试验闭爪参数。不得把下文的保证外推到它们。详见[合并边界](../../../docs/06_版本记录/C-6.0.0_合并记录.md)。
+
 本目录是在香橙派 RK3588 上运行的非 ROS 机械臂抓取管线。它保留现有 RKNN
 YOLO11、Intel RealSense D435 深度对齐到 RGB、总线舵机 ASCII 协议与 `PRAD`
 回读，并将真实路径从固定相机外参改为实时关节姿态驱动的动态坐标链。
@@ -8,8 +10,9 @@ YOLO11、Intel RealSense D435 深度对齐到 RGB、总线舵机 ASCII 协议与
 当前配置的动态手眼多姿态验证、closed TCP、运动学和冻结 PWM 映射已经进入真实动态
 坐标链；`tool_tcp.open_calibrated=false` 只表示 open TCP 仍是暂存几何，最终规划明确
 使用已标定的 closed TCP。Servo005 安全闭合 PWM/夹爪内宽尚未完成独立实测，因此
-`gripper_close_calibrated=false` 时 CLOSE、VERIFY、LIFT 和 `full` 必须在连接设备前
-拒绝；observe、center、pregrasp、approach 不得绕过六轴 PRAD。若相机支架、机械臂
+`gripper_close_calibrated=false` 时直接请求 CLOSE、VERIFY、LIFT 会被拒绝。
+脚本 `full` 先运行真实 center，再请求 lift，闭爪门禁不能阻止前面的对中动作。
+只有纯 observe 可容许仅 Servo005 缺失，真实运动要求六轴 PRAD。若相机支架、机械臂
 安装或夹爪结构发生变化，必须重新标定并从 observe/center 开始验收。
 
 ## 硬件与坐标模型

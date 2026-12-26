@@ -1,4 +1,5 @@
 import { fetchAsrHealth, getAsrRuntimeConfig, submitAsrRecognition } from './client.js'
+import { checkWindowsAsr, recognizeWindowsAsr, windowsAsrEnabled } from './windowsLocal.js'
 
 function buildDisabledStatus(message = '语音识别服务未启用') {
   const config = getAsrRuntimeConfig()
@@ -17,6 +18,12 @@ export async function getAsrStatus() {
 
   if (!config.enabled) {
     return buildDisabledStatus()
+  }
+
+  if (windowsAsrEnabled()) {
+    const ready = await checkWindowsAsr()
+    return { enabled: true, provider: config.provider, language: 'zh', status: ready ? 'healthy' : 'error',
+      message: ready ? 'Windows 中文语音识别已就绪' : 'Windows 中文语音识别不可用', model: 'Windows zh-CN Dictation' }
   }
 
   try {
@@ -44,6 +51,7 @@ export async function getAsrStatus() {
 
 export async function transcribeAudioFile({ buffer, filename, mimeType, language }) {
   const config = getAsrRuntimeConfig()
+  if (config.enabled && windowsAsrEnabled()) return recognizeWindowsAsr(buffer)
   const payload = await submitAsrRecognition({
     buffer,
     filename,

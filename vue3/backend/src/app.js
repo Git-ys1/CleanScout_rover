@@ -11,7 +11,14 @@ import integrationsRoutes from './routes/integrations.js'
 import openclawRoutes from './routes/openclaw.js'
 import rosRoutes from './routes/ros.js'
 import systemRoutes from './routes/system.js'
+import thermalRoutes from './routes/thermal.js'
+import voiceDebugRoutes from './routes/voiceDebug.js'
+import voiceDeviceRoutes from './routes/voiceDevice.js'
+import yoloRoutes from './routes/yolo.js'
 import { errorHandler } from './middleware/errorHandler.js'
+import { authRequired } from './middleware/authRequired.js'
+import { appAvailabilityRequired } from './middleware/appAvailabilityRequired.js'
+import { imageAsset } from './controllers/chatController.js'
 
 const app = express()
 
@@ -58,6 +65,8 @@ app.use(
 )
 
 app.use(express.json())
+// Chat images must never fall through to the public upload directory.
+app.use('/uploads/chat', authRequired, appAvailabilityRequired, imageAsset)
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')))
 
 app.get('/', (_req, res) => {
@@ -81,6 +90,10 @@ app.use('/api/integrations', integrationsRoutes)
 app.use('/api/openclaw', openclawRoutes)
 app.use('/api/ros', rosRoutes)
 app.use('/api/system', systemRoutes)
+app.use('/api/thermal', thermalRoutes)
+app.use('/api/voice/debug', voiceDebugRoutes)
+app.use('/api/voice/device', voiceDeviceRoutes)
+app.use('/api/yolo', yoloRoutes)
 
 app.use((req, _res, next) => {
   const error = new Error(`Route ${req.method} ${req.originalUrl} not found`)

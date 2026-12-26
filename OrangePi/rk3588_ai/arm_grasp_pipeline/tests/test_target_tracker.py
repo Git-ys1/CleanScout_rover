@@ -148,6 +148,90 @@ class TargetTrackerTests(unittest.TestCase):
         self.assertEqual(tracker.locked_track_id, acquired.track_id)
         self.assertEqual(tracker.last_observed_target.bbox, acquired.bbox)
 
+    def test_rgb_following_accepts_overlapping_box_despite_depth_jump_or_hole(self):
+        tracker = TargetTracker(stable_frames=2, use_depth_association=False)
+        for index, depth in enumerate((.3, .626, None, 1.903), 1):
+            box = bottle(100 + index, 100, 180 + index, 220)
+            result = tracker.update_result([box], index, depths_m=[depth])
+            self.assertEqual(result.bbox, box)
+            self.assertEqual(result.track_id, 1)
+            self.assertEqual(result.motion_allowed, index >= 2)
+
+    def test_confirmed_rgb_track_recovers_on_first_matching_frame_after_short_loss(self):
+        tracker = TargetTracker(stable_frames=2, recovery_stable_frames=1,
+                                use_depth_association=False)
+        box = bottle(100, 100, 180, 220)
+        tracker.update_result([box], 1.)
+        confirmed = tracker.update_result([box], 2.)
+        self.assertTrue(confirmed.motion_allowed)
+        missing = tracker.update_result([], 3.)
+        self.assertTrue(missing.must_stop)
+        self.assertIsNone(missing.target)
+        recovered = tracker.update_result([bottle(105, 100, 185, 220)], 4.)
+        self.assertTrue(recovered.motion_allowed)
+        self.assertEqual(recovered.track_id, confirmed.track_id)
+        self.assertTrue(tracker.update_result([box], 5.).motion_allowed)
+
+    def test_unconfirmed_track_cannot_use_one_frame_recovery(self):
+        tracker = TargetTracker(stable_frames=2, recovery_stable_frames=1,
+                                use_depth_association=False)
+        box = bottle(100, 100, 180, 220)
+        self.assertFalse(tracker.update_result([box], 1.).motion_allowed)
+        tracker.update_result([], 2.)
+        self.assertFalse(tracker.update_result([box], 3.).motion_allowed)
+        self.assertTrue(tracker.update_result([box], 4.).motion_allowed)
+
+    def test_expired_reset_rgb_track_still_requires_two_initial_frames(self):
+        tracker = TargetTracker(stable_frames=2, recovery_stable_frames=1,
+                                use_depth_association=False, max_lost_frames=1)
+        box = bottle(100, 100, 180, 220)
+        tracker.update_result([box], 1.)
+        tracker.update_result([box], 2.)
+        tracker.update_result([], 3.)
+        self.assertEqual(tracker.update_result([], 4.).status, TrackingStatus.EXPIRED)
+        self.assertFalse(tracker.update_result([box], 5.).motion_allowed)
+        tracker.reset()
+        self.assertFalse(tracker.update_result([box], 6.).motion_allowed)
+        self.assertTrue(tracker.update_result([box], 7.).motion_allowed)
+
+    def test_rgb_following_does_not_jump_to_nonoverlapping_box_even_with_depth(self):
+        tracker = TargetTracker(stable_frames=1, use_depth_association=False)
+        tracker.update_result([bottle(100, 100, 120, 140)], 1., depths_m=[.3])
+        result = tracker.update_result([bottle(150, 100, 170, 140)], 2., depths_m=[.3])
+        self.assertEqual(result.status, TrackingStatus.LOST)
+        self.assertIsNone(result.target)
+
+    def test_rgb_following_still_stops_for_two_equally_matching_bottles(self):
+        tracker = TargetTracker(stable_frames=1, use_depth_association=False)
+        tracker.update_result([bottle(100, 100, 140, 160)], 1.)
+        result = tracker.update_result(
+            [bottle(99, 100, 139, 160), bottle(101, 100, 141, 160)], 2.)
+        self.assertEqual(result.status, TrackingStatus.AMBIGUOUS)
+        self.assertTrue(result.must_stop)
+
+    def test_clear_center_bottle_can_reacquire_despite_edge_bottle(self):
+        tracker = TargetTracker(stable_frames=2, use_depth_association=False)
+        main = bottle(379, 2, 502, 319, .93)
+        edge = bottle(0, 13, 37, 312, .72)
+        tracker.update_result([main], 1., image_shape=(480, 640))
+        previous = tracker.last_result
+        self.assertTrue(tracker.can_acquire([main, edge], image_shape=(480, 640)))
+        self.assertIs(tracker.last_result, previous)
+        self.assertFalse(tracker.last_result.motion_allowed)
+        tracker.reset()
+        acquired = tracker.update_result([main, edge], 2., image_shape=(480, 640))
+        self.assertEqual(acquired.bbox, main)
+        self.assertFalse(acquired.motion_allowed)
+        self.assertTrue(tracker.update_result([main, edge], 3., image_shape=(480, 640)).motion_allowed)
+
+    def test_reacquisition_selection_rejects_ambiguous_or_absent_bottles(self):
+        tracker = TargetTracker(stable_frames=2, use_depth_association=False)
+        left, right = bottle(270, 190, 310, 290), bottle(330, 190, 370, 290)
+        self.assertFalse(tracker.can_acquire([left, right], image_shape=(480, 640)))
+        self.assertFalse(tracker.can_acquire([], image_shape=(480, 640)))
+        self.assertFalse(tracker.can_acquire([BBox(300, 190, 340, 290, .9, "cup")],
+                                            image_shape=(480, 640)))
+
 
 if __name__ == "__main__":
     unittest.main()

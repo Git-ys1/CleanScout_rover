@@ -32,6 +32,8 @@ def main():
     parser.add_argument("--dry_run", type=str2bool, default=True)
     parser.add_argument("--print_cmd", action="store_true")
     args = parser.parse_args()
+    if not args.dry_run:
+        parser.error("this smoke test is dry-run only; --dry_run false is forbidden")
 
     with open(args.config, "r", encoding="utf-8") as handle:
         config = yaml.safe_load(handle) or {}

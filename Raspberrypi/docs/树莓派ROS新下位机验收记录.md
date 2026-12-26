@@ -26,7 +26,7 @@
 | ROS 节点 | `cmdvel_to_rf1`、`rf1_serial_bridge`、`rf1_vel_to_odom` |
 | 活动 IMU 节点 | 无，符合 C-4.1.7 基线 |
 
-[下位机交付记录](../../docs/VERIFY/combined_dual_uart_controller_verification.md)标识合并固件为
+[下位机交付记录](../../docs/05_测试与验收/VERIFY/combined_dual_uart_controller_verification.md)标识合并固件为
 `1.0.0`。本轮不重新烧录，也不修改 USART3 或机械臂协议。
 
 ## 3. 静态与零指令检查

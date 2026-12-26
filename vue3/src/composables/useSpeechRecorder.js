@@ -29,6 +29,7 @@ export function useSpeechRecorder() {
   let h5Chunks = []
   let h5StopResolver = null
   let h5StopRejecter = null
+  let h5Generation = 0
   let mpRecorder = null
   let mpStopResolver = null
   let mpStopRejecter = null
@@ -120,10 +121,27 @@ export function useSpeechRecorder() {
   }
 
   async function startH5Recording() {
+    const generation = ++h5Generation
     const mimeType = pickSupportedMimeType()
-    h5Stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    } catch (error) {
+      if (generation !== h5Generation) return
+      throw error
+    }
+    if (generation !== h5Generation) {
+      stream.getTracks().forEach((track) => track.stop())
+      return
+    }
+    h5Stream = stream
     h5Chunks = []
-    h5Recorder = mimeType ? new MediaRecorder(h5Stream, { mimeType }) : new MediaRecorder(h5Stream)
+    try {
+      h5Recorder = mimeType ? new MediaRecorder(h5Stream, { mimeType }) : new MediaRecorder(h5Stream)
+    } catch (error) {
+      cleanupH5Stream()
+      throw error
+    }
 
     h5Recorder.ondataavailable = (event) => {
       if (event.data?.size) {
@@ -174,7 +192,12 @@ export function useSpeechRecorder() {
       }
     }
 
-    h5Recorder.start()
+    try {
+      h5Recorder.start()
+    } catch (error) {
+      cleanupH5Stream()
+      throw error
+    }
   }
 
   async function startMiniProgramRecording() {
@@ -255,9 +278,12 @@ export function useSpeechRecorder() {
       return
     }
 
-    if (lastPlatform === 'h5' && h5Recorder) {
-      h5Recorder.stop()
-      return
+    if (lastPlatform === 'h5') {
+      h5Generation++
+      if (h5Recorder) {
+        if (h5Recorder.state !== 'inactive') h5Recorder.stop()
+        return
+      }
     }
 
     if (lastPlatform === 'mp-weixin') {
@@ -270,6 +296,7 @@ export function useSpeechRecorder() {
   }
 
   onBeforeUnmount(() => {
+    h5Generation++
     clearTimer()
     cleanupH5Stream()
   })

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import os
 import re
 import threading
 import time
@@ -119,15 +120,21 @@ class SerialServoArmAdapter:
         readback_tolerance_pwm: int = 40,
         motion_settle_s: float = 0.15,
         fixed_pwm_requirements: Optional[Mapping[int, int]] = None,
+        query_reconnect_retries: int = 2,
+        query_reconnect_wait_s: float = 60.0,
+        query_reconnect_stable_s: float = 1.0,
     ) -> None:
         self.port = str(port)
         self.baudrate = int(baudrate)
-        self.dry_run = bool(dry_run)
+        self.dry_run = bool(dry_run) or os.environ.get("ROBOT_DRY_RUN", "").strip().lower() in ("1", "true", "yes", "on")
         self.joint_maps = joint_maps or list(DEFAULT_JOINT_MAPS)
         self.readback_retries = int(readback_retries)
         self.readback_timeout_s = float(readback_timeout_s)
         self.readback_tolerance_pwm = int(readback_tolerance_pwm)
         self.motion_settle_s = float(motion_settle_s)
+        self.query_reconnect_retries = int(query_reconnect_retries)
+        self.query_reconnect_wait_s = float(query_reconnect_wait_s)
+        self.query_reconnect_stable_s = float(query_reconnect_stable_s)
         self.fixed_pwm_requirements = {
             int(key): int(value)
             for key, value in (
@@ -142,6 +149,12 @@ class SerialServoArmAdapter:
             raise ValueError("readback timeout must be positive and settle non-negative")
         if self.readback_tolerance_pwm < 0:
             raise ValueError("readback_tolerance_pwm must be non-negative")
+        if (
+            self.query_reconnect_retries < 0
+            or self.query_reconnect_wait_s < 0.0
+            or self.query_reconnect_stable_s < 0.0
+        ):
+            raise ValueError("serial reconnect retries and wait must be non-negative")
         ids = [mapping.servo_id for mapping in self.joint_maps]
         if len(ids) != len(set(ids)):
             raise ValueError("joint_maps contains duplicate servo IDs")
@@ -195,12 +208,58 @@ class SerialServoArmAdapter:
 
     def close(self) -> None:
         with self._lock:
-            if self._ser is not None:
-                self._ser.close()
-                self._ser = None
+            self._drop_serial_locked()
+
+    def _drop_serial_locked(self) -> None:
+        serial_obj = self._ser
+        self._ser = None
+        if serial_obj is not None:
+            try:
+                serial_obj.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _is_serial_io_error(exc: Exception) -> bool:
+        if isinstance(exc, OSError):
+            return True
+        return bool(
+            serial is not None
+            and isinstance(exc, getattr(serial, "SerialException", ()))
+        )
+
+    def _recover_serial_query_locked(self, cause: Exception) -> None:
+        """Reopen a PRAD port after USB re-enumeration.
+
+        This recovery is used only by ASCII read queries. Motion writes use a
+        separate path and are never repeated automatically.
+        """
+
+        self._drop_serial_locked()
+        deadline = time.monotonic() + self.query_reconnect_wait_s
+        last_error = cause
+        while True:
+            if os.path.exists(self.port):
+                try:
+                    self.connect()
+                    # A CH340 may briefly create ttyUSB0 while enumeration is
+                    # still failing. Require the open descriptor to survive two
+                    # checks before returning it to the PRAD query path.
+                    for _ in range(2):
+                        time.sleep(self.query_reconnect_stable_s)
+                        getattr(self._ser, "in_waiting", 0)
+                    return
+                except Exception as exc:
+                    if not self._is_serial_io_error(exc):
+                        raise
+                    last_error = exc
+                    self._drop_serial_locked()
+            if time.monotonic() >= deadline:
+                raise last_error
+            time.sleep(0.2)
 
     def _read_response_locked(
-        self, timeout_s: float = 0.8, idle_s: float = 0.08
+        self, timeout_s: float = 0.8, idle_s: float = 0.08, expected_id=None
     ) -> bytes:
         if self._ser is None:
             raise RuntimeError("serial is not connected")
@@ -212,10 +271,15 @@ class SerialServoArmAdapter:
             if waiting:
                 chunks.append(self._ser.read(waiting))
                 last_rx = time.monotonic()
-            elif chunks and time.monotonic() - last_rx >= float(idle_s):
+                if expected_id is not None and any(
+                    int(match.group("id")) == expected_id
+                    for match in POSITION_RE.finditer(b"".join(chunks).decode("ascii", errors="replace"))
+                ):
+                    break
+            elif expected_id is None and chunks and time.monotonic() - last_rx >= float(idle_s):
                 break
             else:
-                time.sleep(0.01)
+                time.sleep(0.002 if expected_id is not None else 0.01)
         return b"".join(chunks)
 
     def transact_ascii(
@@ -227,16 +291,38 @@ class SerialServoArmAdapter:
             if self.dry_run:
                 print("[DRY-RUN QUERY]", command)
                 return ""
-            if self._ser is None:
-                self.connect()
-            if hasattr(self._ser, "reset_input_buffer"):
-                self._ser.reset_input_buffer()
-            self._write_exact_locked(str(command).encode("ascii"))
-            self._ser.flush()
-            time.sleep(float(delay_s))
-            return self._read_response_locked(timeout_s=timeout_s).decode(
-                "ascii", errors="replace"
-            )
+            attempts = 1 + self.query_reconnect_retries
+            for attempt in range(1, attempts + 1):
+                try:
+                    if self._ser is None:
+                        self.connect()
+                    if hasattr(self._ser, "reset_input_buffer"):
+                        self._ser.reset_input_buffer()
+                    self._write_exact_locked(str(command).encode("ascii"))
+                    self._ser.flush()
+                    if float(delay_s) > 0:
+                        time.sleep(float(delay_s))
+                    query = re.fullmatch(r"#(\d{3})PRAD!", str(command))
+                    return self._read_response_locked(
+                        timeout_s=timeout_s, expected_id=None if query is None else int(query.group(1))
+                    ).decode(
+                        "ascii", errors="replace"
+                    )
+                except Exception as exc:
+                    if not self._is_serial_io_error(exc) or attempt >= attempts:
+                        raise
+                    print(
+                        "SERIAL_QUERY_RECONNECT attempt={}/{} port={} error={}: {}".format(
+                            attempt,
+                            self.query_reconnect_retries,
+                            self.port,
+                            type(exc).__name__,
+                            exc,
+                        ),
+                        flush=True,
+                    )
+                    self._recover_serial_query_locked(exc)
+            raise AssertionError("unreachable serial query retry state")
 
     def read_pwm(self, servo_id: int, timeout_s: float = 0.8) -> Optional[int]:
         servo_id = int(servo_id)
@@ -246,7 +332,7 @@ class SerialServoArmAdapter:
             if self.dry_run:
                 return self._dry_run_pwms.get(servo_id)
             response = self.transact_ascii(
-                "#{:03d}PRAD!".format(servo_id), timeout_s=timeout_s
+                "#{:03d}PRAD!".format(servo_id), timeout_s=timeout_s, delay_s=0.0
             )
             # A reply for another ID is never accepted as this joint's state.
             for match in POSITION_RE.finditer(response):

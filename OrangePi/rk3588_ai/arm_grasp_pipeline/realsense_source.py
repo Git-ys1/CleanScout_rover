@@ -21,6 +21,10 @@ class FrameFreshnessError(RuntimeError):
     """A frame is stale, too old, or not valid aligned RGB-D."""
 
 
+class CameraStreamError(RuntimeError):
+    """The camera stream failed; an old frame must never substitute for it."""
+
+
 @dataclass
 class RealSenseFrame:
     depth_m: np.ndarray
@@ -174,7 +178,21 @@ class RealSenseSource:
         self._last_device_timestamp_s: Optional[float] = None
 
     def start(self) -> None:
-        profile = self.pipeline.start(self.config)
+        try:
+            profile = self.pipeline.start(self.config)
+        except RuntimeError as exc:
+            # Some ARM RSUSB builds advertise BGR8 but cannot resolve their
+            # native YUYV converter. Retry only that explicit format failure.
+            message = str(exc).upper()
+            if not (self.enable_color and "FAILED TO RESOLVE" in message
+                    and "BGR8" in message and "YUYV" in message):
+                raise
+            print("REALSENSE_COLOR_FALLBACK requested=BGR8 native=YUYV conversion=OpenCV reason={}".format(exc))
+            self.config.disable_stream(self.rs.stream.color)
+            self.config.enable_stream(
+                self.rs.stream.color, self.width, self.height, self.rs.format.yuyv, self.fps
+            )
+            profile = self.pipeline.start(self.config)
         self.depth_scale = float(
             profile.get_device().first_depth_sensor().get_depth_scale()
         )
@@ -243,7 +261,15 @@ class RealSenseSource:
     def read(self) -> RealSenseFrame:
         if self.depth_scale is None:
             raise RuntimeError("RealSenseSource.start() must be called before read()")
-        frames = self.pipeline.wait_for_frames()
+        try:
+            frames = self.pipeline.wait_for_frames()
+        except RuntimeError as exc:
+            raise CameraStreamError(
+                "RealSense RGB-D stream failed ({}x{} at {} fps): {}; "
+                "no cached frame or automatic motion retry is allowed".format(
+                    self.width, self.height, self.fps, exc
+                )
+            ) from exc
         if self.align is not None:
             frames = self.align.process(frames)
         depth_frame = frames.get_depth_frame()
@@ -262,7 +288,7 @@ class RealSenseSource:
                 raise RuntimeError(
                     "RealSense color stream was enabled but returned no color frame"
                 )
-            color_bgr = np.asanyarray(color_frame.get_data())
+            color_bgr = self._color_bgr(color_frame)
             color_intr = self._intrinsics(color_frame.profile)
             if self.align_depth_to_color and depth_m.shape[:2] != color_bgr.shape[:2]:
                 raise RuntimeError(
@@ -297,6 +323,24 @@ class RealSenseSource:
             frame_number=self._optional_frame_number(depth_frame),
             timestamp_domain=self._optional_timestamp_domain(depth_frame),
         )
+
+    def _color_bgr(self, frame) -> np.ndarray:
+        data = np.asanyarray(frame.get_data())
+        color_format = frame.profile.format()
+        if color_format == self.rs.format.bgr8:
+            return data
+        if color_format != self.rs.format.yuyv:
+            raise RuntimeError("unsupported RealSense color format: {}".format(color_format))
+        # The Python binding may expose YUYV as one uint16 channel or packed
+        # uint8 rows. Respect row stride before converting to detector BGR.
+        import cv2
+        width, height = frame.get_width(), frame.get_height()
+        stride = frame.get_stride_in_bytes()
+        if stride < width * 2 or data.nbytes != height * stride:
+            raise RuntimeError("invalid RealSense YUYV buffer size/stride")
+        rows = data.view(np.uint8).reshape(height, stride)
+        packed = rows[:, :width * 2].reshape(height, width, 2)
+        return cv2.cvtColor(packed, cv2.COLOR_YUV2BGR_YUY2)
 
     def read_fresh_after(
         self,
@@ -373,6 +417,7 @@ class D430DepthSource(RealSenseSource):
 
 
 __all__ = [
+    "CameraStreamError",
     "D430DepthSource",
     "D435Source",
     "FrameFreshnessError",

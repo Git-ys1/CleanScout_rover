@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 import yaml
 
-from arm_driver import ArmDriver, ArmDriverError
+from arm_driver import ArmDriver
 from target_selector import select_target
 from visual_servo import VisualServo, config_from_mapping, normalize_control_axes
 
@@ -580,7 +580,7 @@ def run(args):
                         print("arm_payload_hex={}".format(" ".join("{:02x}".format(byte) for byte in payload)))
             elif args.enable_arm and (not arm_paused) and (not last_servo_result["active"]):
                 if not arm_stop_sent:
-                    driver.stop(active_stop_indices)
+                    # Keep the last pose on target loss; PDST requires an operator.
                     arm_stop_sent = True
                     if args.print_cmd:
                         print("arm inactive: lost_count={}".format(last_servo_result["lost_count"]))
@@ -716,11 +716,8 @@ def run(args):
         if metrics is not None:
             metrics.write()
     finally:
-        try:
-            if args.enable_arm:
-                driver.stop(active_stop_indices)
-        except ArmDriverError as exc:
-            print("Arm stop warning: {}".format(exc))
+        if args.enable_arm:
+            print("ARM_HOLD_LAST_POSE automatic_PDST=false")
         driver.close()
         if capture is not None:
             capture.release()

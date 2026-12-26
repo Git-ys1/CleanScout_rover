@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 from .target_depth import BBox
 
@@ -20,6 +20,7 @@ class CenteringConfig:
     yaw_pwm_max: int = 2000
     pitch_pwm_min: int = 500
     pitch_pwm_max: int = 1100
+    pitch_max_pwm_step: Optional[int] = None
 
 
 class PWMVisualCentering:
@@ -46,7 +47,9 @@ class PWMVisualCentering:
             current = int(current_pwms[cfg.yaw_servo_id])
             updates[cfg.yaw_servo_id] = max(cfg.yaw_pwm_min, min(cfg.yaw_pwm_max, current + delta))
         if abs(error_y) > cfg.dead_zone_px:
-            delta = self._bounded_step(error_y, cfg.pitch_pwm_per_px, cfg.max_pwm_step)
+            pitch_limit = cfg.max_pwm_step if cfg.pitch_max_pwm_step is None else min(
+                cfg.max_pwm_step, cfg.pitch_max_pwm_step)
+            delta = self._bounded_step(error_y, cfg.pitch_pwm_per_px, pitch_limit)
             current = int(current_pwms[cfg.pitch_servo_id])
             updates[cfg.pitch_servo_id] = max(cfg.pitch_pwm_min, min(cfg.pitch_pwm_max, current + delta))
         return {servo_id: pwm for servo_id, pwm in updates.items() if pwm != int(current_pwms[servo_id])}

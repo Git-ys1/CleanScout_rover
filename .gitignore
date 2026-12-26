@@ -1,5 +1,33 @@
 .build/
 .tmp/
+# C-6.0.0 local reference material, old environments and offline reviews
+/archive/local/
+.pytest_cache/
+/archive/Legacy/pc-tools/*/.env
+/archive/Legacy/pc-tools/*/.env.local
+/archive/Legacy/pc-tools/*/.runtime/
+/archive/Legacy/pc-tools/*/node_modules/
+/archive/Legacy/_local/C24+V2.1/
+/archive/Legacy/_local/car_move_lihaotian/
+/archive/Legacy/_local/openrf1_keil_work/
+/archive/Legacy/_local/**/Output/
+/archive/Legacy/_local/**/Listing/
+/archive/Legacy/_local/**/*.log
+/archive/Legacy/_local/**/*.zip
+/archive/Legacy/_local/**/.vscode/
+/archive/Legacy/_local/**/*.uvguix*
+/archive/Legacy/_local/**/JLinkLog.txt
+/archive/STM32/*/Build/
+/archive/STM32/**/DebugConfig/
+/archive/STM32/**/*.uvguix*
+/archive/STM32/**/*.uvoptx
+/archive/STM32/**/Listing/
+/archive/STM32/**/JLinkLog.txt
+/archive/STM32/**/JLinkSettings.ini
+/archive/STM32/**/Output/*
+!/archive/STM32/**/Output/template.hex
+!/archive/STM32/**/Output/template.build_log.htm
+/archive/OpenMV/jixiebi/experiments/J-0.3.0_magnetic_pick_baseline/
 __pycache__/
 *.pyc
 

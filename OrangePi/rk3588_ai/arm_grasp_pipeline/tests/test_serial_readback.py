@@ -69,6 +69,12 @@ class FakeSerial:
         return None
 
 
+class BrokenReadSerial(FakeSerial):
+    @property
+    def in_waiting(self):
+        raise OSError(5, "Input/output error")
+
+
 def real_adapter(fake):
     adapter = SerialServoArmAdapter(
         dry_run=False,
@@ -77,12 +83,44 @@ def real_adapter(fake):
     )
     adapter._ser = fake
     adapter._read_response_locked = (
-        lambda timeout_s=0.8, idle_s=0.08: fake.read(fake.in_waiting)
+        lambda timeout_s=0.8, idle_s=0.08, expected_id=None: fake.read(fake.in_waiting)
     )
     return adapter
 
 
 class SerialReadbackTests(unittest.TestCase):
+    def test_waiting_for_prad_polls_in_two_milliseconds(self):
+        fake = FakeSerial()
+        fake.write = lambda payload: len(payload)  # Reply arrives on the next polling tick.
+        adapter = SerialServoArmAdapter(dry_run=False)
+        adapter._ser = fake
+        def reply(delay):
+            if delay:
+                fake._rx.extend(b"#004P1500!")
+        with mock.patch("arm_grasp_pipeline.serial_servo_adapter.time.sleep", side_effect=reply) as sleep:
+            self.assertEqual(adapter.read_pwm(4), 1500)
+        self.assertTrue(any(call.args[0] == .002 for call in sleep.call_args_list))
+
+    def test_prad_finishes_on_complete_matching_reply_without_idle_delay(self):
+        fake = FakeSerial()
+        adapter = SerialServoArmAdapter(dry_run=False)
+        adapter._ser = fake
+        with mock.patch("arm_grasp_pipeline.serial_servo_adapter.time.sleep") as sleep:
+            self.assertEqual(adapter.read_pwm(4), 1500)
+        self.assertFalse(any(call.args[0] > 0 for call in sleep.call_args_list))
+        self.assertEqual(fake.writes, [b"#004PRAD!"])
+
+    def test_fragmented_prad_ignores_other_id_until_requested_reply_complete(self):
+        fake = FakeSerial()
+        adapter = SerialServoArmAdapter(dry_run=False)
+        adapter._ser = fake
+        chunks = iter([b"#005P1112!#004P", b"15", b"00!"])
+        fake._rx.extend(b"x")
+        fake.read = lambda _size: next(chunks)
+        with mock.patch("arm_grasp_pipeline.serial_servo_adapter.time.sleep"):
+            response = adapter._read_response_locked(expected_id=4)
+        self.assertEqual(response, b"#005P1112!#004P1500!")
+
     def test_real_success_requires_exact_write_and_fresh_prad(self):
         fake = FakeSerial()
         adapter = real_adapter(fake)
@@ -117,6 +155,25 @@ class SerialReadbackTests(unittest.TestCase):
         self.assertIn("missing required servo IDs", result.reason)
         self.assertIsNotNone(result.snapshot)
         self.assertNotIn(5, result.snapshot.pwms)
+
+    def test_prad_query_reconnects_after_usb_io_error(self):
+        broken = BrokenReadSerial()
+        replacement = FakeSerial()
+        adapter = SerialServoArmAdapter(
+            dry_run=False,
+            query_reconnect_retries=1,
+            query_reconnect_wait_s=0.0,
+        )
+        adapter._ser = broken
+
+        def replace_serial(_cause):
+            adapter._ser = replacement
+
+        adapter._recover_serial_query_locked = replace_serial
+        with mock.patch("arm_grasp_pipeline.serial_servo_adapter.time.sleep"):
+            self.assertEqual(adapter.read_pwm(4), 1500)
+        self.assertEqual(broken.writes, [b"#004PRAD!"])
+        self.assertEqual(replacement.writes, [b"#004PRAD!"])
 
     def test_retry_snapshots_are_never_stitched(self):
         adapter = SerialServoArmAdapter(dry_run=False, readback_retries=2)

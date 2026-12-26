@@ -85,7 +85,7 @@ MPU6050 已因机械结构调整从实车正式硬件中移除。当前入口不
 
 ## 推荐阅读顺序
 
-1. [`../docs/树莓派端_退休交接书.md`](../docs/树莓派端_退休交接书.md)
+1. [`../docs/树莓派端_退休交接书.md`](../docs/04_部署与操作/树莓派端_退休交接书.md)
 2. [`catkin_ws/README.md`](catkin_ws/README.md)
 3. [`catkin_ws/NETWORK.md`](catkin_ws/NETWORK.md)
 4. [`catkin_ws/src/README.md`](catkin_ws/src/README.md)

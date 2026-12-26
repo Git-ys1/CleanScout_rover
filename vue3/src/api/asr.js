@@ -1,6 +1,7 @@
 import { API_BASE_URL } from './config.js'
 import { get } from './http.js'
 import { AUTH_TOKEN_STORAGE_KEY } from '../utils/constants.js'
+import { makeWindowsAsrFile } from '../utils/asr-wav.js'
 
 function createRequestError({ message, status = 0, code = 'ASR_REQUEST_FAILED' }) {
   const error = new Error(message || '语音识别请求失败')
@@ -105,7 +106,13 @@ export function requestAsrStatus() {
   return get('/integrations/asr/status', { auth: true })
 }
 
-export async function uploadAsrRecording({ tempFilePath, file, fileName, lang = 'zh' }) {
+export async function uploadAsrRecording({ tempFilePath, file, fileName, lang = 'zh', provider }) {
+  if (provider === 'windows-local') {
+    if (!file) throw new Error('Windows 本地语音识别请通过电脑浏览器使用')
+    const wav = await makeWindowsAsrFile(file)
+    return uploadRecordingByFetch({ file: wav, fileName: wav.name, lang })
+  }
+
   if (file) {
     return uploadRecordingByFetch({ file, fileName, lang })
   }

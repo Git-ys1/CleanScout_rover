@@ -2,7 +2,11 @@
 
 OrangePi 是 CleanScout_rover 的边缘 AI 开发板目录，当前硬件为 Orange Pi 5 Max 8GB / RK3588 / Ubuntu 20.04.6。它和 `Raspberrypi/` 同属上位边缘计算层，但当前职责不同：本目录先冻结 RK3588 NPU、RKNN、YOLO11 和 USB 摄像头实时检测基线，并从 C-5.0.1 开始建立不接 ROS 的机械臂视觉追踪原型。
 
-## 当前状态
+## C-6.0.0 开发入口
+
+机械臂和 Agent 已合入本地，未向实机同步。先读[合并记录及 C-6.0.X Noetic 迁移顺序](../docs/06_版本记录/C-6.0.0_合并记录.md)。板端 Agent 源码在 [vue3/tools/orangepi-yolo-agent](../vue3/tools/orangepi-yolo-agent/)，Windows 只读观察工具在 [tools/usb-arm-observer](tools/usb-arm-observer/)。迁移的是树莓派 ROS Noetic 工作区，不引入 ROS2。
+
+## 历史验证状态
 
 | 项目 | 状态 |
 | --- | --- |
@@ -18,7 +22,7 @@ OrangePi 是 CleanScout_rover 的边缘 AI 开发板目录，当前硬件为 Ora
 | 路径 | 说明 |
 | --- | --- |
 | [rk3588_ai/](rk3588_ai/) | OrangePi RK3588 AI 基线、任务书、报告、脚本和 overlay |
-| [rk3588_ai/指令合集.md](rk3588_ai/指令合集.md) | 当前最短可用调试命令：交互调姿、dry-run、真实追踪 |
+| [rk3588_ai/指令合集.md](rk3588_ai/指令合集.md) | 交付包历史命令，含真实动作。原版指令见[这里](../docs/04_部署与操作/C-5.2.6_香橙派指令合集.md) |
 | [rk3588_ai/arm_tracking_demo/](rk3588_ai/arm_tracking_demo/) | YOLO11 目标框到 000 yaw / 001 lift / 003 pitch 的机械臂视觉追踪 demo |
 | [rk3588_ai/arm_grasp_pipeline/](rk3588_ai/arm_grasp_pipeline/) | C-5.1.1 RGB-D 深度抓取预研管线：D430/D435 smoke、像素反投影、IK、mock 抓取状态机 |
 | [rk3588_ai/model_zoo_overlay/](rk3588_ai/model_zoo_overlay/) | 对官方 RKNN Model Zoo v2.3.2 的轻量覆盖文件 |

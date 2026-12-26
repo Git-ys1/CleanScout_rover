@@ -1,0 +1,15 @@
+[Unit]
+Description=CleanScout onboard Alice 01 voice assistant
+
+[Service]
+Type=simple
+User=orangepi
+WorkingDirectory=/home/orangepi/Agent
+ExecStart=/home/orangepi/Agent/.venv/bin/python -B -m voice_local.run serve
+PrivateNetwork=yes
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=8
+
+[Install]
+WantedBy=multi-user.target

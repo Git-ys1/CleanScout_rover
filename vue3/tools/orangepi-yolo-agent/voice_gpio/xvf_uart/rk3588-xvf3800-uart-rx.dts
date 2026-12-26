@@ -1,0 +1,22 @@
+/dts-v1/;
+/plugin/;
+
+/* For use with a XVF3800 firmware that transmits framed PCM on X1D22. */
+&spi0 {
+    status = "disabled";
+};
+
+&pinctrl {
+    xvf3800-uart {
+        xvf3800_uart4_rx: uart4-rx-only {
+            /* GPIO1_B2, physical Pin 19, UART4_RX M2 */
+            rockchip,pins = <1 10 10 &pcfg_pull_up>;
+        };
+    };
+};
+
+&uart4 {
+    status = "okay";
+    pinctrl-names = "default";
+    pinctrl-0 = <&xvf3800_uart4_rx>;
+};

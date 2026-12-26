@@ -63,7 +63,7 @@ verified conservative forward pose (`1350/1750`) over 3 seconds and waits
 
 ## Bus-Servo Readback Probe
 
-Full protocol table: `../../../docs/VERIFY/C-5.0.2_arm_bus_servo_command_table.md`.
+Full protocol table: `../../../docs/05_测试与验收/VERIFY/C-5.0.2_arm_bus_servo_command_table.md`.
 
 Use the official bus-servo read commands before blaming the visual-servo code:
 

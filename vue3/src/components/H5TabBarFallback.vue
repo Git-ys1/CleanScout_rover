@@ -50,6 +50,13 @@ const items = [
     selectedIcon: '/static/tabbar/chat-active.png',
   },
   {
+    key: 'patrol',
+    label: '巡检记录',
+    url: '/pages/patrol/index',
+    icon: '/static/tabbar/patrol.png',
+    selectedIcon: '/static/tabbar/patrol-active.png',
+  },
+  {
     key: 'profile',
     label: '我的',
     url: '/pages/profile/index',

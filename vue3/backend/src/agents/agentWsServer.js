@@ -1,5 +1,9 @@
 import WebSocket, { WebSocketServer } from 'ws'
 import { agentRegistry } from './agentRegistry.js'
+import { ingestThermal } from '../services/thermalService.js'
+import { ingestPatrol, patrolCursor } from '../services/patrolService.js'
+import { ingestYoloLive } from '../services/yoloLiveService.js'
+import { ingestVoicePhoto } from '../services/voicePhotoService.js'
 
 function parseBoolean(value) {
   return String(value || '').trim().toLowerCase() === 'true'
@@ -64,9 +68,17 @@ function sendAgentError(socket, error) {
 }
 
 export function attachAgentWsServer(server) {
-  const wss = new WebSocketServer({ noServer: true })
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 })
 
   wss.on('connection', (socket, request) => {
+    let patrolTimer
+    function pullPatrol() {
+      try {
+        safeSend(socket, { type: 'PATROL_PULL', cursor: patrolCursor(socket) })
+      } catch (error) {
+        logAgent('patrol-read-error', { message: error.message })
+      }
+    }
     socket.cleanScoutAgentRemoteAddress = request.socket?.remoteAddress || ''
     socket.cleanScoutAgentAuthToken = readBearerToken(request.headers.authorization)
 
@@ -106,6 +118,35 @@ export function attachAgentWsServer(server) {
             agentType: agent.agentType,
             ts: Date.now(),
           })
+          clearInterval(patrolTimer)
+          if (agent.agentType === 'orangepi-yolo-agent' && agent.capabilities.includes('patrol.history')) {
+            pullPatrol()
+            patrolTimer = setInterval(pullPatrol, 3000)
+          }
+          return
+        }
+
+        if (payload.type === 'PATROL_BATCH') {
+          ingestPatrol(socket, payload)
+          if (payload.more === true && payload.readings?.length + payload.rounds?.length + payload.answers?.length > 0) {
+            pullPatrol()
+          }
+          return
+        }
+
+        if (payload.type === 'THERMAL_STATUS') {
+          ingestThermal(socket, payload.thermal)
+          return
+        }
+
+        if (payload.type === 'VOICE_PHOTO') {
+          ingestVoicePhoto(socket, payload)
+          safeSend(socket, { type: 'VOICE_PHOTO_ACK', id: payload.id })
+          return
+        }
+
+        if (payload.type === 'YOLO_LIVE_FRAME') {
+          ingestYoloLive(socket, payload)
           return
         }
 
@@ -123,7 +164,7 @@ export function attachAgentWsServer(server) {
         }
 
         if (payload.type === 'OPENCLAW_CHAT_RESULT') {
-          const resolved = agentRegistry.resolveOpenClawChat(payload)
+          const resolved = agentRegistry.resolveOpenClawChat(socket, payload)
 
           if (!resolved) {
             logAgent('chat-result-orphan', {
@@ -131,6 +172,23 @@ export function attachAgentWsServer(server) {
               agentId: agentRegistry.getBySocket(socket)?.agentId || '',
             })
           }
+          return
+        }
+
+        if (payload.type === 'ORANGEPI_CHAT_RESULT') {
+          const resolved = agentRegistry.resolveOrangePiChat(socket, payload)
+
+          if (!resolved) {
+            logAgent('orangepi-result-orphan', {
+              requestId: payload.requestId || '',
+              agentId: agentRegistry.getBySocket(socket)?.agentId || '',
+            })
+          }
+          return
+        }
+
+        if (payload.type === 'task.audio.device.result') {
+          agentRegistry.resolveOrangePiAudio(socket, payload)
           return
         }
 
@@ -148,6 +206,7 @@ export function attachAgentWsServer(server) {
     })
 
     socket.on('close', (code, reason) => {
+      clearInterval(patrolTimer)
       const agent = agentRegistry.getBySocket(socket)
 
       logAgent('connection-close', {

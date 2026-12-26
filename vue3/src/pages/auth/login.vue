@@ -2,10 +2,8 @@
   <view class="auth-page">
     <view class="banner-card">
       <text class="banner-eyebrow">V-1.1.0 / Login</text>
-      <text class="banner-title">登录 V 线控制端</text>
-      <text class="banner-desc">
-        本轮联调目标是打通登录、角色保护和 mock 数据链。默认管理员账号为 admin / 123456。
-      </text>
+      <text class="banner-title">{{ next === 'patrol' ? '爱丽丝01 · 巡检记录' : '登录 V 线控制端' }}</text>
+      <text class="banner-desc">{{ next === 'patrol' ? '登录后即可查看测点温度、记录时间和语音交接。' : '请使用已有账号登录，首次使用可以注册。' }}</text>
     </view>
 
     <view class="form-card">
@@ -24,9 +22,9 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import { useAuthStore } from '../../stores/auth.js'
-import { redirectIfLoggedIn, switchToHomeTab } from '../../utils/auth-guard.js'
+import { redirectIfLoggedIn, goAfterLogin } from '../../utils/auth-guard.js'
 
 const authStore = useAuthStore()
 const submitting = ref(false)
@@ -35,8 +33,10 @@ const form = reactive({
   password: '',
 })
 
+const next = ref('')
+onLoad(options => { next.value = ['patrol','record'].includes(options?.next) ? options.next : '' })
 onShow(async () => {
-  await redirectIfLoggedIn()
+  await redirectIfLoggedIn(next.value)
 })
 
 async function handleLogin() {
@@ -57,7 +57,7 @@ async function handleLogin() {
       icon: 'success',
     })
     setTimeout(() => {
-      switchToHomeTab()
+      goAfterLogin(next.value)
     }, 160)
   } catch (error) {
     uni.showToast({
@@ -70,7 +70,7 @@ async function handleLogin() {
 }
 
 function goRegister() {
-  uni.navigateTo({ url: '/pages/auth/register' })
+  uni.navigateTo({ url: '/pages/auth/register' + (next.value ? '?next='+next.value : '') })
 }
 </script>
 

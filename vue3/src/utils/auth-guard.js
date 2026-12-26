@@ -4,7 +4,8 @@ const LOGIN_PAGE_URL = '/pages/auth/login'
 const HOME_PAGE_URL = '/pages/index/index'
 const CHAT_PAGE_URL = '/pages/chat/index'
 const PROFILE_PAGE_URL = '/pages/profile/index'
-const TAB_BAR_PAGES = new Set([HOME_PAGE_URL, CHAT_PAGE_URL, PROFILE_PAGE_URL])
+const PATROL_PAGE_URL = '/pages/patrol/index'
+const TAB_BAR_PAGES = new Set([HOME_PAGE_URL, CHAT_PAGE_URL, PATROL_PAGE_URL, PROFILE_PAGE_URL])
 
 function jump(url) {
   if (TAB_BAR_PAGES.has(url)) {
@@ -15,7 +16,7 @@ function jump(url) {
   uni.reLaunch({ url })
 }
 
-export async function ensureLoggedIn({ redirect = true } = {}) {
+export async function ensureLoggedIn({ redirect = true, next = '' } = {}) {
   const authStore = useAuthStore()
   const restored = await authStore.restoreSession()
 
@@ -30,7 +31,7 @@ export async function ensureLoggedIn({ redirect = true } = {}) {
     })
 
     setTimeout(() => {
-      jump(LOGIN_PAGE_URL)
+      jump(['patrol','record'].includes(next) ? LOGIN_PAGE_URL + '?next='+next : LOGIN_PAGE_URL)
     }, 120)
   }
 
@@ -62,18 +63,21 @@ export async function ensureAdmin() {
   return false
 }
 
-export async function redirectIfLoggedIn() {
+export async function redirectIfLoggedIn(next) {
   const authStore = useAuthStore()
   const restored = await authStore.restoreSession()
 
   if (restored && authStore.isLoggedIn) {
-    jump(HOME_PAGE_URL)
+    goAfterLogin(next)
     return true
   }
 
   return false
 }
 
-export function switchToHomeTab() {
-  jump(HOME_PAGE_URL)
+export function goAfterLogin(next) {
+  // #ifdef H5
+  if (next === 'record') return jump('/pages/record/index')
+  // #endif
+  jump(next === 'patrol' ? PATROL_PAGE_URL : HOME_PAGE_URL)
 }

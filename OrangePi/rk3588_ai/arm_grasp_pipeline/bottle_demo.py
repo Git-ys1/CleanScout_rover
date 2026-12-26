@@ -30,13 +30,30 @@ from .grasp_planner import (
     plan_lift,
     plan_pregrasp,
 )
-from .target_depth import BBox, observe_depth_from_frame
+from .target_depth import BBox, DepthObservation, observe_depth_from_frame
 from .visual_centering import CenteringConfig, PWMVisualCentering
 from .serial_servo_adapter import PWMReadbackSnapshot
 
 
 class BottleDemoStop(RuntimeError):
     """A fail-stop condition after which no further approach is allowed."""
+
+
+def require_safe_close(config, *, test_close_pwm=None):
+    grasp, demo = config["grasp"], config["demo_grasp"]
+    for name in ("gripper_open_pwm", "gripper_close_pwm"):
+        if int(grasp[name]) != int(demo[name]):
+            raise BottleDemoStop("grasp/demo " + name + " disagree")
+        low, high = grasp["servo_pwm_limits"][5]
+        if not int(low) <= int(grasp[name]) <= int(high):
+            raise BottleDemoStop(name + " outside Servo005 limits")
+    if test_close_pwm is not None:
+        if int(test_close_pwm) != int(grasp["gripper_close_pwm"]):
+            raise BottleDemoStop("test close PWM must match the existing close candidate")
+        return  # Explicit, per-run experiment; does not change calibration.
+    if not (grasp.get("gripper_open_calibrated", False) and
+            grasp.get("gripper_close_calibrated", False)):
+        raise BottleDemoStop("safe gripper close PWM/width has not been calibrated")
 
 
 @dataclass(frozen=True)
@@ -324,6 +341,8 @@ class BottleDemoVision:
         config: Mapping[str, Any],
         demo: BottleDemoConfig,
         confidence: float,
+        observer=None,
+        require_complete_bbox: bool = False,
     ) -> None:
         self.source = source
         self.detector = detector
@@ -332,6 +351,13 @@ class BottleDemoVision:
         self.confidence = float(confidence)
         self.stale_timeout_s = float(config["closed_loop"]["stale_frame_timeout_s"])
         self.compensation = dict(config["grasp_compensation"])
+        self.observer = observer
+        self.require_complete_bbox = bool(require_complete_bbox)
+        if not math.isclose(
+            float(self.compensation["grasp_height_offset_m"]),
+            float(self.demo.grasp_height_offset_m), rel_tol=0.0, abs_tol=1e-9,
+        ):
+            raise ValueError("demo_grasp.grasp_height_offset_m must equal grasp_compensation.grasp_height_offset_m")
 
     def _depth_sample_pixel(self, bbox: BBox) -> Tuple[float, float]:
         """Sample the configured visible bottle region, not the clear belly."""
@@ -343,15 +369,18 @@ class BottleDemoVision:
             float(bbox.center[0]),
             float(bbox.y1 + bbox.height * ratio),
         )
-        if not math.isclose(
-            float(self.compensation["grasp_height_offset_m"]),
-            float(self.demo.grasp_height_offset_m),
-            rel_tol=0.0,
-            abs_tol=1e-9,
-        ):
-            raise ValueError(
-                "demo_grasp.grasp_height_offset_m must equal grasp_compensation.grasp_height_offset_m"
-            )
+
+    def _observe_depth(self, frame: Any, bbox: BBox) -> DepthObservation:
+        depth = observe_depth_from_frame(
+            frame, bbox, self.depth_cfg, pixel_xy=self._depth_sample_pixel(bbox))
+        if self.require_complete_bbox:
+            height, width = frame.color_bgr.shape[:2]
+            if bbox.x1 <= 5 or bbox.y1 <= 5 or bbox.x2 >= width-5 or bbox.y2 >= height-5:
+                # Detector rounding can leave a few pixels at a clipped edge.
+                # Keep RGB association, but never refresh a 3D target from it.
+                return replace(depth, depth_m=None, quality_ok=False,
+                               reason='partial bottle at image edge; show the whole bottle')
+        return depth
 
     def read_initial(self, after_monotonic: float) -> VisionSample:
         barrier = float(after_monotonic)
@@ -372,6 +401,8 @@ class BottleDemoVision:
                     frame.color_bgr.shape,
                 )
                 if bbox is None:
+                    if self.observer:
+                        self.observer(frame, detections, None, None, infer_ms)
                     hits = 0
                     barrier = frame.monotonic_timestamp
                     continue
@@ -387,16 +418,15 @@ class BottleDemoVision:
                     bbox = guard.associate(detections, self.confidence)
                     hits += 1
                 except BottleDemoStop:
+                    if self.observer:
+                        self.observer(frame, detections, None, None, infer_ms)
                     guard = None
                     hits = 0
                     barrier = frame.monotonic_timestamp
                     continue
-            depth = observe_depth_from_frame(
-                frame,
-                bbox,
-                self.depth_cfg,
-                pixel_xy=self._depth_sample_pixel(bbox),
-            )
+            depth = self._observe_depth(frame, bbox)
+            if self.observer:
+                self.observer(frame, detections, bbox, depth, infer_ms)
             if hits >= int(self.demo.detection_stable_frames):
                 return VisionSample(frame, bbox, depth, float(infer_ms))
             barrier = frame.monotonic_timestamp
@@ -411,13 +441,15 @@ class BottleDemoVision:
             require_aligned_rgbd=True,
         )
         detections, infer_ms = self.detector.infer(frame.color_bgr)
-        bbox = guard.associate(detections, self.confidence)
-        depth = observe_depth_from_frame(
-            frame,
-            bbox,
-            self.depth_cfg,
-            pixel_xy=self._depth_sample_pixel(bbox),
-        )
+        try:
+            bbox = guard.associate(detections, self.confidence)
+        except BottleDemoStop:
+            if self.observer:
+                self.observer(frame, detections, None, None, infer_ms)
+            raise
+        depth = self._observe_depth(frame, bbox)
+        if self.observer:
+            self.observer(frame, detections, bbox, depth, infer_ms)
         return VisionSample(frame, bbox, depth, float(infer_ms))
 
 
@@ -436,6 +468,12 @@ class BottleGraspDemo:
         allow_missing_gripper_prad: bool = False,
         max_stage: str = "lift",
         checkpoint_path: Optional[str] = None,
+        prepare_pose: bool = True,
+        acquisition_scan: bool = True,
+        depth_lock_frames: int = 1,
+        depth_lock_spread_m: float = 0.015,
+        preflight_profile: bool = False,
+        test_close_pwm: Optional[int] = None,
     ) -> None:
         self.arm = arm
         self.frames = frames
@@ -448,8 +486,11 @@ class BottleGraspDemo:
         if approach_only and max_stage == "lift":
             max_stage = "approach"
         self.max_stage = str(max_stage)
-        if self.max_stage not in ("center", "pregrasp", "approach", "lift"):
+        if self.max_stage not in ("center", "pregrasp", "approach", "close", "lift"):
             raise ValueError("unknown bottle demo max_stage " + self.max_stage)
+        self.test_close_pwm = test_close_pwm
+        if test_close_pwm is not None and self.max_stage != "close":
+            raise ValueError("test close is only allowed in close-and-hold mode")
         self.approach_only = self.max_stage == "approach"
         self.allow_missing_gripper_prad = bool(allow_missing_gripper_prad)
         if self.allow_missing_gripper_prad and self.max_stage not in (
@@ -466,6 +507,13 @@ class BottleGraspDemo:
         self.approach_steps = 0
         self.cumulative_forward_m = 0.0
         self.verification = "not_attempted"
+        self.prepare_pose = bool(prepare_pose)
+        self.acquisition_scan = bool(acquisition_scan)
+        self.depth_lock_frames = int(depth_lock_frames)
+        self.depth_lock_spread_m = float(depth_lock_spread_m)
+        self.preflight_profile = bool(preflight_profile)
+        if not 1 <= self.depth_lock_frames <= 5 or not 0.0 < self.depth_lock_spread_m <= 0.05:
+            raise ValueError("invalid far depth lock stability limits")
 
     def _log(self, event: str, **extra: Any) -> None:
         row = {
@@ -671,6 +719,8 @@ class BottleGraspDemo:
             except BottleDemoStop as exc:
                 if str(exc) != "target did not become RGB-stable":
                     raise
+                if not self.acquisition_scan:
+                    raise BottleDemoStop("no stable bottle; acquisition scan disabled")
                 next_pitch = int(snapshot.ordered()[3]) + int(
                     self.demo.acquisition_pitch_step_pwm
                 )
@@ -726,6 +776,79 @@ class BottleGraspDemo:
             )
             time.sleep(float(self.config["visual_centering"]["interval_s"]))
         raise BottleDemoStop("visual centering timed out before convergence")
+
+    def _preflight_profile(self, lock: FarTargetLock) -> None:
+        """Check the unchanged open-gripper path before sending its first move."""
+        pwms = self._snapshot().ordered()
+        profile = [(self.demo.observable_pregrasp_standoff_m,
+                    self.demo.observable_pregrasp_pitch_deg)]
+        if self.max_stage != "pregrasp":
+            profile.extend(self.demo.approach_profile_standoff_pitch)
+        planned = []
+        for index, (standoff, pitch) in enumerate(profile):
+            try:
+                current = self.frames.base_tcp(
+                    self.arm.kin.forward_wrist_matrix_from_pwm(pwms[:4]), "closed")
+                step = plan_pregrasp(
+                    current, lock.grasp_point_base, lock.approach_direction_base,
+                    self.frames.T_wrist_tcp_closed, self.arm.kin,
+                    replace(self.grasp, pregrasp_pitch_deg=float(pitch)),
+                    pwms, float(standoff),
+                    duration_ms=int(self.demo.pregrasp_duration_ms if index == 0
+                                    else self.demo.near_step_duration_ms),
+                    tcp_name="closed")
+                assignments = full_hold_assignments(
+                    pwms, dict(enumerate(step.servo_pwms)),
+                    wrist_pwm=self.demo.wrist_fixed_pwm)
+                assignments[5] = int(self.demo.gripper_open_pwm)
+                self.arm._validate_assignments(assignments)
+                if index:
+                    distance = float(np.linalg.norm(step.step_xyz_m))
+                    if not self.demo.near_min_step_m <= distance <= 0.010 + 1e-9:
+                        raise BottleDemoStop("Cartesian step outside 5..10 mm")
+                    delta = max(abs(assignments[j]-pwms[j]) for j in range(4))
+                    if delta > int(self.config["closed_loop"]["max_joint_pwm_step"]):
+                        raise BottleDemoStop("joint PWM step {} exceeds configured limit {}".format(
+                            delta, self.config["closed_loop"]["max_joint_pwm_step"]))
+                    if standoff <= self.demo.horizontal_only_from_standoff_m:
+                        if (abs(step.pitch_deg) > float(self.config["closed_loop"]["final_tool_pitch_tolerance_deg"])
+                                or abs(step.step_xyz_m[2]) > 0.001):
+                            raise BottleDemoStop("final approach is not horizontal")
+                planned.append(dict(standoff_m=standoff, pitch_deg=pitch,
+                                    servo_pwms=[assignments[j] for j in range(6)],
+                                    duration_ms=step.duration_ms))
+                # Use PWM-quantised FK for the next step, as the live path does.
+                pwms = tuple(assignments[j] for j in range(6))
+            except Exception as exc:
+                raise BottleDemoStop(
+                    "open-gripper profile preflight failed at step {} "
+                    "(standoff {:.3f} m, pitch {}): {}".format(
+                        index, standoff, pitch, exc)) from exc
+        if self.max_stage in ("close", "lift"):
+            try:
+                current = self.frames.base_tcp(
+                    self.arm.kin.forward_wrist_matrix_from_pwm(pwms[:4]), "closed")
+                insertion = plan_final_insertion(
+                    current, lock.approach_direction_base,
+                    self.demo.final_horizontal_insertion_m,
+                    self.demo.final_horizontal_insertion_m,
+                    self.frames.T_wrist_tcp_closed, self.arm.kin, self.grasp, pwms,
+                    duration_ms=self.demo.near_step_duration_ms, tcp_name="closed",
+                    horizontal_only=True,
+                    max_tool_pitch_deg=self.config["closed_loop"]["final_tool_pitch_tolerance_deg"])
+                if insertion is None:
+                    raise BottleDemoStop("final insertion planner returned no step")
+                self.arm._validate_assignments(dict(enumerate(insertion.servo_pwms)))
+                delta = max(abs(insertion.servo_pwms[j]-pwms[j]) for j in range(4))
+                if delta > int(self.config["closed_loop"]["max_joint_pwm_step"]):
+                    raise BottleDemoStop("final insertion exceeds joint PWM step limit")
+                planned.append(dict(standoff_m=0., pitch_deg=insertion.pitch_deg,
+                                    servo_pwms=list(insertion.servo_pwms),
+                                    duration_ms=insertion.duration_ms))
+            except Exception as exc:
+                raise BottleDemoStop("final insertion preflight failed: " + str(exc)) from exc
+        self._log("profile_preflight_ok", planned_steps=planned,
+                  real_motion_sent=False)
 
     def _move_pregrasp(self, lock: FarTargetLock) -> None:
         snapshot = self._snapshot()
@@ -976,6 +1099,8 @@ class BottleGraspDemo:
         )
 
     def _close_and_verify(self, guard: RGBIdentityGuard, before: VisionSample) -> None:
+        if not self.arm.adapter.dry_run:
+            require_safe_close(self.config, test_close_pwm=self.test_close_pwm)
         snapshot = self._snapshot()
         close_assignments = full_hold_assignments(
             snapshot.ordered(),
@@ -989,6 +1114,11 @@ class BottleGraspDemo:
         before_lift = self.vision.read_guarded(
             max(float(closed_snapshot.monotonic_timestamp), self.last_motion_end), guard
         )
+        if self.max_stage == "close":
+            self.verification = "close_command_confirmed_grasp_unverified"
+            self._log("close_and_hold", lift_skipped=True, grasp_success_confirmed=False,
+                      test_close_pwm=self.test_close_pwm)
+            return
         current = self.frames.base_tcp(
             self.arm.kin.forward_wrist_matrix_from_pwm(
                 closed_snapshot.ordered((0, 1, 2, 3))
@@ -1076,13 +1206,20 @@ class BottleGraspDemo:
 
     def run(self, resume_lock: Optional[FarTargetLock] = None) -> BottleDemoOutcome:
         try:
+            if not self.arm.adapter.dry_run and self.max_stage in ("close", "lift"):
+                require_safe_close(self.config, test_close_pwm=self.test_close_pwm)
             if resume_lock is None:
                 self.stage = "PREPARE"
-                self._execute(
-                    {servo_id: pwm for servo_id, pwm in enumerate(self.demo.prepare_pose_pwms)},
-                    self.demo.prepare_duration_ms,
-                    "PREPARE_TABLE_VIEW",
-                )
+                if self.prepare_pose:
+                    self._execute(
+                        {servo_id: pwm for servo_id, pwm in enumerate(self.demo.prepare_pose_pwms)},
+                        self.demo.prepare_duration_ms,
+                        "PREPARE_TABLE_VIEW",
+                    )
+                else:
+                    snapshot = self._snapshot()
+                    if abs(snapshot.pwms[5] - self.demo.gripper_open_pwm) > int(self.config["serial"]["readback_tolerance_pwm"]):
+                        raise BottleDemoStop("gripper must already be open; no automatic initialization")
                 self.stage = "CENTER"
                 self._center()
                 if self.max_stage == "center":
@@ -1097,6 +1234,20 @@ class BottleGraspDemo:
                 self.stage = "FAR_DEPTH_LOCK"
                 snapshot, sample = self._snapshot_then_initial_sample()
                 lock = self._target_lock(snapshot, sample)
+                guard = RGBIdentityGuard(self.demo.target_class_aliases,
+                    self.demo.rgb_max_center_jump_px, self.demo.rgb_max_size_ratio, sample.bbox)
+                points = [np.asarray(lock.grasp_point_base)]
+                for _ in range(self.depth_lock_frames - 1):
+                    snapshot = self._snapshot()
+                    sample = self.vision.read_guarded(max(snapshot.monotonic_timestamp, self.last_motion_end), guard)
+                    lock = self._target_lock(snapshot, sample)
+                    points.append(np.asarray(lock.grasp_point_base))
+                spread = max(float(np.linalg.norm(first-second)) for first in points for second in points)
+                if spread > self.depth_lock_spread_m:
+                    raise BottleDemoStop("far depth lock unstable: {:.3f} m".format(spread))
+                self._log("far_depth_stable", samples=len(points), spread_m=spread)
+                if self.preflight_profile:
+                    self._preflight_profile(lock)
                 self.stage = "OBSERVABLE_PREGRASP"
                 self._move_pregrasp(lock)
                 self.stage = "REACQUIRE"
@@ -1133,7 +1284,9 @@ class BottleGraspDemo:
             return BottleDemoOutcome(
                 True,
                 self.stage,
-                "RGB-guarded grasp candidate verified; inspect bottle-off-support physically",
+                ("close command reached; inspect physical bottle grip; no lift commanded"
+                 if self.max_stage == "close" else
+                 "RGB-guarded grasp candidate verified; inspect bottle-off-support physically"),
                 self.approach_steps,
                 self.cumulative_forward_m,
                 self.verification,

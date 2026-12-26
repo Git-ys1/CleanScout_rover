@@ -95,7 +95,7 @@ class ArmDriver:
     def __init__(self, port: str, baudrate: int, dry_run: bool = True, config=None):
         self.port = port
         self.baudrate = int(baudrate)
-        self.dry_run = bool(dry_run)
+        self.dry_run = bool(dry_run) or os.environ.get("ROBOT_DRY_RUN", "").strip().lower() in ("1", "true", "yes", "on")
         self.config = _merge_config(config)
         self.serial = None
         self.connected = False
@@ -124,6 +124,7 @@ class ArmDriver:
             "port": self.port,
             "baudrate": self.baudrate,
             "timeout": float(self.config.get("timeout_s", 0.2)),
+            "write_timeout": float(self.config.get("timeout_s", 0.2)),
         }
         if os.name == "posix":
             # Linux otherwise allows multiple processes to open the same tty,
@@ -510,7 +511,9 @@ class ArmDriver:
                     ensure_ascii=False,
                 )
             )
-        self.serial.write(payload)
+        written = self.serial.write(payload)
+        if written != len(payload):
+            raise ArmDriverError("short serial write: {}/{}; command will not be retried".format(written, len(payload)))
         self.serial.flush()
 
 

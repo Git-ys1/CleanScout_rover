@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "distance_origin": "最近抓取位置，向前为正；单位 cm",
+  "mapping_status": "two_measured_endpoints_interpolated_interior_unverified",
+  "knots": [
+    {"distance_cm": 0.0, "pwms": [1500, 800, 2400, 2400, 1500, 1112]},
+    {"distance_cm": 10.5, "pwms": [1500, 700, 1700, 1850, 1500, 1112]}
+  ]
+}

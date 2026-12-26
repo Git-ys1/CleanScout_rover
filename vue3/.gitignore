@@ -10,6 +10,15 @@ lerna-debug.log*
 node_modules
 .DS_Store
 dist
+.test-tmp/
+.runtime.local/
+tools/orangepi-yolo-agent/**/.venv/
+tools/orangepi-yolo-agent/.cloud-agent.json
+tools/orangepi-yolo-agent/.voice.json
+tools/orangepi-yolo-agent/voice_local/config.json
+tools/orangepi-yolo-agent/**/*.sqlite*
+tools/orangepi-yolo-agent/**/*.db*
+tools/orangepi-yolo-agent/**/*.pid
 *.local
 !.env.h5.local
 !.env.app.local

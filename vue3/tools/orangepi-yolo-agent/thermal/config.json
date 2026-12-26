@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "bus": "/dev/i2c-2",
+  "warning_c": 30,
+  "danger_c": 45,
+  "hysteresis_c": 2,
+  "interval_seconds": 3,
+  "max_age_seconds": 15
+}

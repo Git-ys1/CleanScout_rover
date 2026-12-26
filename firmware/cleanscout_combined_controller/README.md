@@ -54,5 +54,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\firmware\cleanscout_combin
 - 本轮已完成机械臂六轴只读链路，以及 Raspberry Pi 通过 USART2 的短时架空轮速回归；
   30 分钟双路并发和全部急停/断联门槛尚未验收，因此 `ROS_READY=NO`。
 
-协议详见 [`docs/DUAL_UART_PROTOCOL.md`](../../docs/DUAL_UART_PROTOCOL.md)，资源审计详见
-[`docs/RESOURCE_AUDIT.md`](../../docs/RESOURCE_AUDIT.md)。
+协议详见 [`docs/DUAL_UART_PROTOCOL.md`](../../docs/03_通信协议/DUAL_UART_PROTOCOL.md)，资源审计详见
+[`docs/RESOURCE_AUDIT.md`](../../docs/03_通信协议/RESOURCE_AUDIT.md)。

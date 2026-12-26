@@ -3,7 +3,7 @@
     {
       "path": "pages/index/index",
       "style": {
-        "navigationBarTitleText": "控制总览"
+        "navigationBarTitleText": "设备概况"
       }
     },
     {
@@ -37,6 +37,21 @@
       }
     },
     {
+      "path": "pages/patrol/index",
+      "style": {
+        "navigationBarTitleText": "巡检记录"
+      }
+    },
+    // #ifdef H5
+    {
+      "path": "pages/record/index",
+      "style": {
+        "navigationBarTitleText": "巡检录像",
+        "navigationStyle": "custom"
+      }
+    },
+    // #endif
+    {
       "path": "pages/profile/index",
       "style": {
         "navigationBarTitleText": "个人中心"
@@ -66,6 +81,12 @@
         "text": "对话",
         "iconPath": "static/tabbar/chat.png",
         "selectedIconPath": "static/tabbar/chat-active.png"
+      },
+      {
+        "pagePath": "pages/patrol/index",
+        "text": "巡检记录",
+        "iconPath": "static/tabbar/patrol.png",
+        "selectedIconPath": "static/tabbar/patrol-active.png"
       },
       {
         "pagePath": "pages/profile/index",

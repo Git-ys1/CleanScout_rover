@@ -1,0 +1,11 @@
+{
+  "alarm_enabled": false,
+  "chat_enabled": false,
+  "reply_voice": "local",
+  "playback_device": "plughw:CARD=Array,DEV=0",
+  "capture_device": "plughw:CARD=Array,DEV=0",
+  "capture_channels": 2,
+  "capture_channel": 0,
+  "vad_rms_threshold": 400,
+  "asr_url": "http://127.0.0.1:17001/recognize"
+}

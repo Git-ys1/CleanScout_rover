@@ -26,6 +26,63 @@ POSITION_RE = re.compile(r"#(?P<id>\d{3})P(?P<pwm>\d{4})!")
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "config" / "arm_track_config.yaml"
 
 
+def environment_dry_run() -> bool:
+    return os.environ.get("ROBOT_DRY_RUN", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+class DryRunSerial:
+    """In-memory protocol simulation. Values are not hardware readback."""
+
+    simulated = True
+
+    def __init__(self, positions=None):
+        self.positions = dict(positions or {})
+        self._rx = bytearray()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    @property
+    def in_waiting(self):
+        return len(self._rx)
+
+    def reset_input_buffer(self):
+        self._rx.clear()
+
+    def write(self, payload):
+        command = payload.decode("ascii")
+        print("[DRY-RUN] simulated=true tx={}".format(command))
+        query = re.fullmatch(r"#(\d{3})PRAD!", command)
+        if query:
+            servo_id = int(query.group(1))
+            if servo_id in self.positions:
+                self._rx.extend("#{:03d}P{:04d}!".format(servo_id, self.positions[servo_id]).encode("ascii"))
+        else:
+            for match in re.finditer(r"#(\d{3})P(\d{4})T\d{4}!", command):
+                self.positions[int(match.group(1))] = int(match.group(2))
+        return len(payload)
+
+    def flush(self):
+        pass
+
+    def read(self, size):
+        data = bytes(self._rx[:size])
+        del self._rx[:size]
+        return data
+
+
+def open_transport(args):
+    if args.dry_run or environment_dry_run():
+        driver = (load_yaml(Path(args.config).expanduser()) or {}).get("driver", {})
+        positions = dict(enumerate(driver.get("hold_servo_pwms", [])))
+        positions.update({int(k): int(v) for k, v in driver.get("tracking_pose_pwms", {}).items()})
+        return DryRunSerial(positions)
+    return open_serial(args.serial_port, args.baudrate, args.timeout)
+
+
 def parse_ids(text: str) -> List[int]:
     result: List[int] = []
     for part in text.split(","):
@@ -117,6 +174,8 @@ def read_response(serial_obj, timeout_s: float = 0.8, idle_s: float = 0.08) -> b
 
 
 def open_serial(port: str, baudrate: int, timeout_s: float):
+    if environment_dry_run():
+        raise RuntimeError("ROBOT_DRY_RUN forbids opening hardware serial; use open_transport")
     try:
         import serial  # type: ignore
     except Exception as exc:
@@ -138,8 +197,12 @@ def open_serial(port: str, baudrate: int, timeout_s: float):
 
 def transact(serial_obj, command: str, timeout_s: float = 0.8, delay_s: float = 0.05) -> str:
     payload = command.encode("ascii")
-    serial_obj.write(payload)
+    written = serial_obj.write(payload)
+    if written != len(payload):
+        raise RuntimeError("short serial write: {}/{}; command will not be retried".format(written, len(payload)))
     serial_obj.flush()
+    if getattr(serial_obj, "simulated", False):
+        return serial_obj.read(serial_obj.in_waiting).decode("ascii")
     time.sleep(delay_s)
     response = read_response(serial_obj, timeout_s=timeout_s)
     return response.decode("ascii", errors="replace")
@@ -148,9 +211,11 @@ def transact(serial_obj, command: str, timeout_s: float = 0.8, delay_s: float = 
 def read_positions(serial_obj, ids: Iterable[int], timeout_s: float = 0.8) -> Dict[int, Optional[int]]:
     positions: Dict[int, Optional[int]] = {}
     for servo_id in ids:
+        serial_obj.reset_input_buffer()
         response = transact(serial_obj, "#{:03d}PRAD!".format(int(servo_id)), timeout_s=timeout_s)
-        match = POSITION_RE.search(response)
-        positions[int(servo_id)] = int(match.group("pwm")) if match else None
+        matches = [m for m in POSITION_RE.finditer(response) if int(m.group("id")) == int(servo_id)]
+        pwm = int(matches[-1].group("pwm")) if matches else None
+        positions[int(servo_id)] = pwm if pwm is not None and 500 <= pwm <= 2500 else None
     return positions
 
 
@@ -237,8 +302,12 @@ def build_tracking_stages(positions: Dict[int, int], duration_ms: int) -> List[D
     return stages
 
 
-def save_start_pose(config_path: Path, positions: Dict[int, int], duration_ms: int) -> None:
+def save_start_pose(config_path: Path, positions: Dict[int, int], duration_ms: int, dry_run: bool = False) -> None:
     config_path = config_path.resolve()
+    if dry_run or environment_dry_run():
+        print("[DRY-RUN] save_start_pose config={} positions={} duration_ms={} config_written=false".format(
+            config_path, positions, duration_ms))
+        return
     data = load_yaml(config_path)
     driver = data.setdefault("driver", {})
     tracking_pose = {int(key): int(value) for key, value in sorted(positions.items())}
@@ -289,7 +358,7 @@ def print_positions(positions: Dict[int, Optional[int]]) -> None:
 
 
 def interactive(args) -> int:
-    with open_serial(args.serial_port, args.baudrate, args.timeout) as serial_obj:
+    with open_transport(args) as serial_obj:
         known_positions: Dict[int, int] = {}
         print("Arm servo tuner connected: {} @ {}".format(args.serial_port, args.baudrate))
         print("Commands: read [0-5] | set 2=2000,3=1480 [ms] | nudge 2=-50 [ms] | save [1-3] | quit")
@@ -329,7 +398,7 @@ def interactive(args) -> int:
                     known_positions.update({servo_id: pwm for servo_id, pwm in current.items() if pwm is not None})
                     assignments = {}
                     for servo_id, delta in deltas.items():
-                        base = current[servo_id] if current[servo_id] is not None else known_positions.get(servo_id)
+                        base = current[servo_id]
                         if base is None:
                             raise RuntimeError("cannot read current position for servo {}".format(servo_id))
                         assignments[servo_id] = apply_delta(base, delta)
@@ -342,19 +411,17 @@ def interactive(args) -> int:
                     for servo_id, pwm in current.items():
                         if pwm is not None:
                             positions[servo_id] = pwm
-                        elif servo_id in known_positions:
-                            positions[servo_id] = known_positions[servo_id]
-                    if not positions:
-                        print("no positions could be read; not saving")
+                    if len(positions) != len(set(ids)):
+                        print("incomplete current PRAD; not saving (cached/commanded values are not readback)")
                         continue
-                    save_start_pose(Path(args.config), positions, args.duration_ms)
+                    save_start_pose(Path(args.config), positions, args.duration_ms, args.dry_run)
                 else:
                     print("unknown command: {}".format(command))
             except Exception as exc:
                 print("ERR: {}".format(exc))
 
 
-def main() -> int:
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Tune and save mechanical-arm bus-servo positions.")
     parser.add_argument("--serial_port", default="/dev/ttyUSB0")
     parser.add_argument("--baudrate", type=int, default=115200)
@@ -364,12 +431,17 @@ def main() -> int:
     parser.add_argument("--save_tolerance_pwm", type=int, default=30)
     parser.add_argument("--ids", default="1-3")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
+    parser.add_argument("--dry-run", "--dry_run", action="store_true", help="simulate serial and configuration saves; never open hardware")
     parser.add_argument("--read", nargs="?", const="1-3", help="read positions, for example --read 0-5")
     parser.add_argument("--set", dest="set_values", help="set positions, for example --set 2=1900,3=900")
     parser.add_argument("--nudge", help="nudge positions relative to current, for example --nudge 2=-50")
     parser.add_argument("--save-start-pose", action="store_true", help="read --ids and save them as startup pose")
     parser.add_argument("--values", help="save explicit startup values, for example --values 0=1500,1=1907,2=1900,3=900,4=1500,5=1500")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    args.dry_run = args.dry_run or environment_dry_run()
+    print(json.dumps({"tool": "arm_servo_tune", "python": sys.version.split()[0],
+                      "config": str(Path(args.config).expanduser().resolve()),
+                      "dry_run": args.dry_run, "simulated": args.dry_run}, ensure_ascii=False))
 
     if args.duration_ms < 100 or args.duration_ms > 10000:
         raise SystemExit("--duration_ms must be 100..10000")
@@ -382,10 +454,10 @@ def main() -> int:
     if args.values and not any((args.read, args.set_values, args.nudge)):
         if not args.save_start_pose:
             raise SystemExit("--values is only useful with --save-start-pose")
-        save_start_pose(Path(args.config), known_positions, args.duration_ms)
+        save_start_pose(Path(args.config), known_positions, args.duration_ms, args.dry_run)
         return 0
 
-    with open_serial(args.serial_port, args.baudrate, args.timeout) as serial_obj:
+    with open_transport(args) as serial_obj:
         last_targets: Dict[int, int] = {}
         if args.read:
             current = read_positions(serial_obj, parse_ids(args.read), timeout_s=args.timeout)
@@ -402,7 +474,7 @@ def main() -> int:
             known_positions.update({servo_id: pwm for servo_id, pwm in current.items() if pwm is not None})
             assignments = {}
             for servo_id, delta in deltas.items():
-                base = current[servo_id] if current[servo_id] is not None else known_positions.get(servo_id)
+                base = current[servo_id]
                 if base is None:
                     raise SystemExit("cannot read current position for servo {}".format(servo_id))
                 assignments[servo_id] = apply_delta(base, delta)
@@ -410,20 +482,18 @@ def main() -> int:
             last_targets.update(assignments)
             known_positions.update(assignments)
         if args.save_start_pose:
-            if last_targets:
+            if last_targets and not args.dry_run:
                 wait_for_motion(args.duration_ms, args.settle_s)
             current = read_positions(serial_obj, parse_ids(args.ids), timeout_s=args.timeout)
             positions = {}
             for servo_id, pwm in current.items():
                 if pwm is not None:
                     positions[servo_id] = pwm
-                elif servo_id in known_positions:
-                    positions[servo_id] = known_positions[servo_id]
-            if not positions:
-                raise SystemExit("no positions could be read; not saving")
+            if len(positions) != len(set(parse_ids(args.ids))):
+                raise SystemExit("incomplete current PRAD; not saving (cached/commanded values are not readback)")
             if last_targets:
                 warn_position_mismatch(last_targets, positions, args.save_tolerance_pwm)
-            save_start_pose(Path(args.config), positions, args.duration_ms)
+            save_start_pose(Path(args.config), positions, args.duration_ms, args.dry_run)
     return 0
 
 

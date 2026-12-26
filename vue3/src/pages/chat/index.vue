@@ -1,26 +1,39 @@
 <template>
   <view class="chat-page v-page">
+    <ThermalPanel compact />
+    <YoloLivePanel compact />
+    <PhotoPanel compact :active="photosActive" />
     <view class="page-header v-card">
       <view class="header-main">
         <view>
-          <text class="page-kicker">智能控制入口</text>
-          <text class="page-title">对话</text>
+          <text class="page-title">智能助手</text>
         </view>
         <view class="transport-row">
           <StatusBadge :value="transport.mode" />
           <StatusBadge :value="transport.status" />
+          <button class="detail-toggle" @tap="showDetails = !showDetails">{{ showDetails ? '收起' : '详情' }}</button>
         </view>
       </view>
-      <view class="transport-banner" :class="{ warn: transport.fallback, error: transport.status === 'error' }">
+      <view v-if="showDetails || transport.status === 'error' || transport.fallback" class="transport-banner" :class="{ warn: transport.fallback, error: transport.status === 'error' }">
         <text class="transport-label">{{ transportBannerText }}</text>
       </view>
-      <view class="agent-meta">
+      <view v-if="showDetails && transport.mode === 'orangepi'" class="agent-meta">
+        <text>设备：{{ transport.deviceId || 'cleanscout-001' }}</text>
+        <text>Agent：{{ transport.agentId || 'orangepi-rk3588-main' }}</text>
+        <text>{{ transport.agentOnline ? 'Agent 在线' : 'Agent 离线' }}</text>
+        <text>{{ transport.yoloReachable ? 'YOLO 实时画面正常' : 'YOLO 画面不可用' }}</text>
+        <text>{{ transport.modelReady ? '模型已就绪' : '模型未就绪' }}</text>
+        <text>{{ streamingModeText }}</text>
+        <text v-if="transport.pendingRequests">处理中：{{ transport.pendingRequests }}</text>
+      </view>
+      <view v-else-if="showDetails && transport.mode === 'openclaw'" class="agent-meta">
         <text>设备：{{ transport.deviceId || 'cleanscout-001' }}</text>
         <text>Worker：{{ transport.agentId || 'pc-yusu-main' }}</text>
         <text>{{ transport.pcWorkerOnline ? 'Worker 在线' : 'Worker 离线' }}</text>
         <text>{{ streamingModeText }}</text>
         <text v-if="transport.pendingRequests">处理中：{{ transport.pendingRequests }}</text>
       </view>
+      <view v-else-if="showDetails" class="agent-meta"><text v-if="transport.model">模型：{{ transport.model }}</text><text>{{ streamingModeText }}</text></view>
     </view>
 
     <scroll-view
@@ -28,8 +41,8 @@
       scroll-y
       :scroll-into-view="scrollAnchorId"
       scroll-with-animation
-      :style="{ paddingBottom: composerSpacerHeight }"
     >
+      <view v-if="!messages.length" class="empty-chat">可以直接对话或上传图片；询问 YOLO 画面、截图或目标时，香橙派 Agent 才会读取实时画面</view>
       <view
         v-for="message in messages"
         :key="message.id"
@@ -42,15 +55,16 @@
 
         <view v-else class="bubble-shell" :class="message.kind">
           <view class="bubble-card" :class="message.kind">
-            <text class="bubble-role">{{ message.kind === 'user' ? '你' : '系统助手' }}</text>
+            <text class="bubble-role">{{ message.kind === 'user' ? '你' : '香橙派 Agent' }}</text>
             <image
-              v-if="message.type === 'image'"
+              v-if="message.type === 'image' && message.imageUrl"
               class="bubble-image"
               :src="message.imageUrl"
               mode="widthFix"
               @tap="previewImage(message.imageUrl)"
             />
-            <text v-else class="bubble-text">{{ message.displayText || message.content }}</text>
+            <text class="bubble-text">{{ message.displayText || message.content }}</text>
+            <text v-if="message.imageError" class="chat-error">{{ message.imageError }}</text>
             <text v-if="message.type === 'image'" class="bubble-image-name">{{ message.imageName || message.content }}</text>
             <text v-if="message.streaming" class="bubble-streaming">生成中…</text>
             <text class="bubble-time">{{ formatDate(message.createdAt) }}</text>
@@ -60,39 +74,50 @@
       <view :id="scrollAnchorId" class="scroll-anchor"></view>
     </scroll-view>
 
-    <view class="composer-spacer" :style="{ height: composerSpacerHeight }"></view>
-
-    <view class="composer-card" :style="{ bottom: composerBottomOffset }">
-      <view class="suggestion-row">
+    <view class="composer-card">
+      <view v-if="showTools" class="suggestion-row">
         <button
           v-for="item in suggestions"
           :key="item"
           class="suggestion-chip v-pressable"
+          :disabled="sending || voiceBusy"
           @tap="applySuggestion(item)"
         >
           {{ item }}
         </button>
       </view>
 
-      <view class="voice-meta-row">
+      <view v-if="showTools || voiceChatEnabled || voiceBusy" class="voice-meta-row">
         <view class="voice-meta-left">
           <StatusBadge :value="voiceBadgeValue" />
           <StatusBadge :value="asrBadgeValue" />
         </view>
         <text class="voice-meta-text">{{ voiceHintText }}</text>
       </view>
+      <text v-if="voiceDebugMessage" class="chat-notice" role="status">{{ voiceDebugMessage }}</text>
 
+      <view v-if="pendingImage" class="pending-image-row">
+        <image class="pending-image" :src="pendingImage" mode="aspectFit" @tap="previewImage(pendingImage)" />
+        <button :disabled="sending || voiceBusy" @tap="chatStore.setImage('')">移除图片</button>
+      </view>
+      <text v-if="sending" class="chat-notice">消息已发送，正在等待香橙派 Agent 回复…</text>
+      <text v-if="errorText" class="chat-error" role="alert">{{ errorText }}</text>
+      <view class="input-row">
+      <button class="tool-toggle" :aria-label="showTools ? '收起工具' : '图片和语音工具'" @tap="showTools = !showTools">{{ showTools ? '−' : '+' }}</button>
       <textarea
         v-model="draftText"
         class="composer-input"
-        maxlength="240"
-        placeholder="输入任务，或先语音识别后确认发送"
+        maxlength="12000"
+        :disabled="sending || voiceBusy"
+        placeholder="输入消息…"
       />
-
-      <view class="composer-actions">
+      <button class="composer-button" :loading="sending" :disabled="sending || voiceBusy" @tap="handleSend">{{ errorText ? '重试' : '发送' }}</button>
+      </view>
+      <view v-if="showTools || voiceChatEnabled || voiceBusy" class="composer-actions">
         <button
+          v-if="showTools"
           class="image-button v-pressable"
-          :disabled="sending || voiceState === 'recording' || voiceState === 'transcribing'"
+          :disabled="sending || voiceBusy"
           @tap="handleChooseImage"
         >
           选择图片
@@ -105,12 +130,13 @@
           {{ voiceButtonText }}
         </button>
         <button
-          class="composer-button v-pressable"
-          :loading="sending"
-          :disabled="sending || voiceState === 'recording' || voiceState === 'transcribing'"
-          @tap="handleSend"
+          v-if="voiceDebugLocal && (showTools || voiceChatEnabled)"
+          class="voice-button v-pressable"
+          :loading="voiceDebugChecking"
+          :disabled="voiceDebugChecking || sending || voiceBusy"
+          @tap="toggleVoiceChat"
         >
-          发送消息
+          {{ voiceChatEnabled ? '关闭语音对话' : '开启语音对话' }}
         </button>
       </view>
     </view>
@@ -127,7 +153,12 @@ import { storeToRefs } from 'pinia'
 import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import H5TabBarFallback from '../../components/H5TabBarFallback.vue'
 import StatusBadge from '../../components/StatusBadge.vue'
+import ThermalPanel from '../../components/ThermalPanel.vue'
+import YoloLivePanel from '../../components/YoloLivePanel.vue'
+import PhotoPanel from '../../components/PhotoPanel.vue'
+import { useYoloLiveStore } from '../../stores/yoloLive.js'
 import { requestAsrStatus, uploadAsrRecording } from '../../api/asr.js'
+import { getVoiceDebugStatus, speakDebug } from '../../api/voiceDebug.js'
 import { useSpeechRecorder } from '../../composables/useSpeechRecorder.js'
 import { useAppStore } from '../../stores/app.js'
 import { useChatStore } from '../../stores/chat.js'
@@ -136,11 +167,13 @@ import { formatStatusText } from '../../utils/status-display.js'
 
 const appStore = useAppStore()
 const chatStore = useChatStore()
-const { messages, draftText, sending, transport } = storeToRefs(chatStore)
+const { messages, draftText, sending, transport, pendingImage, errorText } = storeToRefs(chatStore)
 const recorder = useSpeechRecorder()
 
 const scrollAnchorId = ref(`chat-bottom-${Date.now()}`)
-const isH5 = typeof window !== 'undefined'
+const showDetails = ref(false)
+const showTools = ref(false)
+const photosActive = ref(false)
 const asrStatus = ref({
   enabled: false,
   provider: 'funasr',
@@ -150,12 +183,21 @@ const asrStatus = ref({
   model: '',
 })
 const voiceState = ref('idle')
-const suggestions = ['前进', '停止', '查看状态', '打开风机']
-
-const composerBottomOffset = computed(() =>
-  isH5 ? 'calc(136rpx + env(safe-area-inset-bottom))' : 'calc(20rpx + env(safe-area-inset-bottom))'
-)
-const composerSpacerHeight = computed(() => (isH5 ? '250rpx' : '220rpx'))
+const voiceChatEnabled = ref(false)
+const voiceDebugChecking = ref(false)
+const voiceDebugMessage = ref('')
+const voiceOutputName = ref('')
+const voiceDebugLocal = typeof location !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+const voiceBusy = computed(() => ['starting', 'recording', 'transcribing', 'speaking'].includes(voiceState.value))
+let voicePageGeneration = 0
+const suggestions = computed(() => {
+  if (transport.value.mode === 'orangepi') {
+    return ['拍张照片', '测量零件尺寸', '温度检测', '当前 YOLO 看到了什么？', '我的水瓶在哪？']
+  }
+  return transport.value.mode === 'openclaw'
+    ? ['前进', '停止', '查看状态', '打开风机']
+    : ['描述这张图片', '有哪些值得注意的细节？', '请简要总结']
+})
 
 const transportBannerText = computed(() => {
   const modeText = formatStatusText(transport.value.mode, '未知链路')
@@ -184,7 +226,7 @@ const streamingModeText = computed(() => {
 })
 
 const asrReady = computed(() => asrStatus.value.enabled && asrStatus.value.status === 'healthy')
-const voiceBadgeValue = computed(() => voiceState.value)
+const voiceBadgeValue = computed(() => ({ starting: '等待麦克风', speaking: '播报中' })[voiceState.value] || voiceState.value)
 const asrBadgeValue = computed(() => {
   if (!recorder.isSupported.value) {
     return 'disabled'
@@ -202,11 +244,12 @@ const voiceButtonText = computed(() => {
     return '识别中'
   }
 
-  return '语音录入'
+  if (voiceState.value === 'speaking') return '播报中'
+  return voiceChatEnabled.value ? '录音提问' : '语音录入'
 })
 
 const canUseVoiceAction = computed(() => {
-  if (voiceState.value === 'transcribing') {
+  if (voiceDebugChecking.value || sending.value) {
     return false
   }
 
@@ -214,7 +257,7 @@ const canUseVoiceAction = computed(() => {
     return true
   }
 
-  return recorder.isSupported.value && asrReady.value && !sending.value
+  return !voiceBusy.value && recorder.isSupported.value && asrReady.value
 })
 
 const voiceHintText = computed(() => {
@@ -231,14 +274,18 @@ const voiceHintText = computed(() => {
   }
 
   if (voiceState.value === 'transcribing') {
-    return '正在识别语音，请稍候…'
+    return voiceChatEnabled.value ? '正在识别语音并提交香橙派 Agent…' : '正在识别语音，请稍候…'
   }
+
+  if (voiceState.value === 'speaking') return '正在通过蓝牙耳机播报回复'
 
   if (voiceState.value === 'error') {
     return recorder.errorMessage.value || '语音录入失败，请重试'
   }
 
-  return '点击语音录入，识别结果会先回填输入框，再由你确认发送'
+  return voiceChatEnabled.value
+    ? `结束录音后会自动提问并播报。输出设备：${voiceOutputName.value}`
+    : '识别结果会先回填输入框，由你确认发送'
 })
 
 watch(
@@ -251,20 +298,23 @@ watch(
 watch(
   () => recorder.status.value,
   (nextStatus) => {
-    if (voiceState.value !== 'transcribing') {
+    if (!['starting', 'transcribing', 'speaking'].includes(voiceState.value)) {
       voiceState.value = nextStatus
     }
   }
 )
 
 onShow(async () => {
+  const generation = ++voicePageGeneration
   const allowed = await ensureLoggedIn()
 
-  if (!allowed) {
+  if (!allowed || generation !== voicePageGeneration) {
     return
   }
 
   appStore.setCurrentTab('chat')
+  photosActive.value = true
+  useYoloLiveStore().open('chat')
   await Promise.allSettled([
     chatStore.loadHistory(),
     chatStore.syncTransportStatus(),
@@ -273,17 +323,24 @@ onShow(async () => {
 })
 
 onHide(() => {
-  if (voiceState.value === 'recording') {
-    recorder.cancelRecording()
-    voiceState.value = 'idle'
-  }
+  useYoloLiveStore().close('chat')
+  leaveVoicePage()
 })
 
 onUnload(() => {
-  if (voiceState.value === 'recording') {
-    recorder.cancelRecording()
-  }
+  useYoloLiveStore().close('chat')
+  leaveVoicePage()
 })
+
+function leaveVoicePage() {
+  photosActive.value = false
+  voicePageGeneration++
+  voiceChatEnabled.value = false
+  voiceDebugChecking.value = false
+  voiceDebugMessage.value = ''
+  if (recorder.status.value === 'recording') recorder.cancelRecording()
+  voiceState.value = 'idle'
+}
 
 async function refreshAsrStatus() {
   try {
@@ -300,32 +357,58 @@ async function refreshAsrStatus() {
   }
 }
 
+function requireVoiceChatAgent(status) {
+  if (status?.mode !== 'orangepi' || !status.agentOnline || !status.modelReady) {
+    throw new Error('香橙派 Agent 或对话模型未就绪')
+  }
+}
+
+async function toggleVoiceChat() {
+  voiceDebugMessage.value = ''
+  if (voiceChatEnabled.value) {
+    voiceChatEnabled.value = false
+    return
+  }
+  if (!voiceDebugLocal || voiceDebugChecking.value || voiceBusy.value || sending.value) return
+
+  const generation = voicePageGeneration
+  voiceDebugChecking.value = true
+  try {
+    if (!recorder.isSupported.value) throw new Error('当前浏览器无法录音')
+    const [output, agent] = await Promise.all([getVoiceDebugStatus(), chatStore.syncTransportStatus(), refreshAsrStatus()])
+    if (generation !== voicePageGeneration) return
+    if (!output?.enabled || !output.ready) throw new Error(output?.message || '蓝牙耳机输出未就绪')
+    if (!asrReady.value) throw new Error(asrStatus.value.message || '语音识别服务未就绪')
+    requireVoiceChatAgent(agent)
+    voiceOutputName.value = output.outputName || '蓝牙耳机'
+    voiceChatEnabled.value = true
+  } catch (error) {
+    if (generation === voicePageGeneration) voiceDebugMessage.value = error.message || '语音对话暂不可用'
+  } finally {
+    if (generation === voicePageGeneration) voiceDebugChecking.value = false
+  }
+}
+
 async function handleVoiceAction() {
+  if (!canUseVoiceAction.value) return
   if (voiceState.value === 'recording') {
     await stopAndTranscribe()
     return
   }
 
-  if (!recorder.isSupported.value) {
-    uni.showToast({
-      title: '当前平台不支持语音录入',
-      icon: 'none',
-    })
+  voiceDebugMessage.value = ''
+  if (voiceChatEnabled.value && (draftText.value.trim() || pendingImage.value)) {
+    voiceDebugMessage.value = '请先处理输入框或附件，再开始语音提问。'
     return
   }
 
-  if (!asrReady.value) {
-    uni.showToast({
-      title: asrStatus.value.message || '语音识别服务未就绪',
-      icon: 'none',
-    })
-    return
-  }
-
+  const generation = voicePageGeneration
+  voiceState.value = 'starting'
   try {
     await recorder.startRecording()
-    voiceState.value = 'recording'
+    if (generation === voicePageGeneration) voiceState.value = 'recording'
   } catch (error) {
+    if (generation !== voicePageGeneration) return
     voiceState.value = 'error'
     uni.showToast({
       title: error.message || '录音启动失败',
@@ -335,16 +418,21 @@ async function handleVoiceAction() {
 }
 
 async function stopAndTranscribe() {
+  const generation = voicePageGeneration
+  const speakReply = voiceChatEnabled.value
+  voiceState.value = 'transcribing'
   try {
     const recording = await recorder.stopRecording()
-    voiceState.value = 'transcribing'
+    if (generation !== voicePageGeneration) return
 
     const result = await uploadAsrRecording({
       tempFilePath: recording.tempFilePath,
       file: recording.file,
       fileName: recording.fileName,
       lang: 'zh',
+      provider: asrStatus.value.provider,
     })
+    if (generation !== voicePageGeneration) return
 
     const recognizedText = String(result.text || '').trim()
 
@@ -357,6 +445,25 @@ async function stopAndTranscribe() {
       : recognizedText
 
     chatStore.setDraftText(nextDraft)
+    if (speakReply) {
+      const agent = await chatStore.syncTransportStatus()
+      if (generation !== voicePageGeneration) return
+      requireVoiceChatAgent(agent)
+      const reply = await chatStore.sendMessage()
+      if (generation !== voicePageGeneration) return
+      if (!reply) throw new Error('对话请求未完成，问题已保留在输入框')
+      if (reply.transport?.mode === 'orangepi' && reply.replyMessage?.content) {
+        voiceState.value = 'speaking'
+        try {
+          await speakDebug(reply.replyMessage.content, { kind: 'reply' })
+        } catch (error) {
+          if (generation === voicePageGeneration) voiceDebugMessage.value = error.message || '耳机播报失败，回复已显示'
+        }
+      }
+      if (generation === voicePageGeneration) voiceState.value = 'idle'
+      return
+    }
+
     chatStore.appendSystemMessage('语音识别结果已回填输入框，请确认后发送。', 'asr-filled')
     voiceState.value = 'idle'
 
@@ -365,6 +472,7 @@ async function stopAndTranscribe() {
       icon: 'success',
     })
   } catch (error) {
+    if (generation !== voicePageGeneration) return
     voiceState.value = 'error'
     uni.showToast({
       title: error.message || '语音识别失败',
@@ -374,6 +482,7 @@ async function stopAndTranscribe() {
 }
 
 async function handleSend() {
+  if (voiceBusy.value) return
   try {
     await chatStore.sendMessage()
   } catch (error) {
@@ -391,7 +500,9 @@ function handleChooseImage() {
     sourceType: ['album'],
     async success(result) {
       try {
-        await chatStore.sendImage(result.tempFilePaths?.[0])
+        if (voiceBusy.value || sending.value) return
+        chatStore.setImage(result.tempFilePaths?.[0])
+        showTools.value = false
       } catch (error) {
         uni.showToast({
           title: error.message || '图片发送失败',
@@ -447,7 +558,11 @@ function formatHeartbeatAge(value) {
 }
 </script>
 
-<style>
+<style scoped>
+.pending-image-row { display: flex; align-items: center; gap: 20rpx; }
+.pending-image { width: 130rpx; height: 130rpx; }
+.chat-notice, .chat-error { display: block; font-size: 24rpx; margin-top: 8rpx; }
+.chat-error { color: #ad342d; }
 .chat-page {
   display: flex;
   flex-direction: column;
@@ -743,5 +858,74 @@ function formatHeartbeatAge(value) {
 .voice-button::after,
 .composer-button::after {
   border: none;
+}
+
+/* Keep the header and composer in flow: only the message pane scrolls. */
+.chat-page {
+  height: calc(100vh - var(--window-top, 0px) - var(--window-bottom, 0px));
+  height: calc(100dvh - var(--window-top, 0px) - var(--window-bottom, 0px));
+  min-height: 0;
+  padding: 0;
+  background: #ededed;
+}
+.page-header, .composer-card {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  flex: 0 0 auto;
+  border-radius: 0;
+  box-shadow: none;
+  box-sizing: border-box;
+  background: #f7f7f7;
+}
+.page-header { padding: 10px 16px; border-bottom: 1px solid #dedede; }
+.page-title { font-size: 16px; font-weight: 600; }
+.header-main { gap: 8px; }
+.transport-row { gap: 6px; align-items: center; }
+.detail-toggle { margin: 0; padding: 0 5px; font-size: 12px; line-height: 28px; background: transparent; color: #66766c; }
+.detail-toggle::after, .tool-toggle::after { border: 0; }
+.transport-banner { margin-top: 8px; padding: 8px; border-radius: 6px; max-height: 90px; overflow-y: auto; }
+.transport-label, .agent-meta { font-size: 12px; }
+.agent-meta { margin-top: 6px; }
+.chat-list { height: 0; flex: 1 1 0; width: 100%; max-width: 980px; margin: 0 auto; padding: 0; }
+.message-row { padding: 0 18px; margin-top: 18px; }
+.message-row + .message-row { margin-top: 16px; }
+.bubble-card { max-width: 82%; padding: 10px 13px; border-radius: 7px; box-shadow: none; }
+.bubble-card.user { background: #a9e97a; border-radius: 7px 2px 7px 7px; }
+.bubble-card.assistant { background: #fff; border-radius: 2px 7px 7px 7px; }
+.bubble-role { font-size: 11px; font-weight: 400; color: #627166; }
+.bubble-text { font-size: 15px; line-height: 1.65; margin-top: 3px; color: #222; user-select: text; }
+.bubble-image { width: 240px; max-width: 100%; margin-top: 6px; border-radius: 5px; }
+.bubble-image-name { font-size: 11px; margin-top: 5px; }
+.bubble-time { font-size: 10px; margin-top: 5px; color: #78867c; text-align: right; }
+.scroll-anchor { height: 18px; }
+.empty-chat { padding: 40px 20px; text-align: center; color: #88918b; font-size: 14px; }
+.composer-card { position: static; padding: 9px 14px; border: 0; border-top: 1px solid #dedede; backdrop-filter: none; max-height: 45%; overflow-y: auto; }
+.input-row { display: flex; align-items: center; gap: 9px; }
+.tool-toggle { flex: 0 0 32px; width: 32px; height: 36px; padding: 0; margin: 0; background: transparent; font-size: 28px; line-height: 34px; color: #52635a; }
+.composer-input { flex: 1; width: 0; min-width: 0; height: 42px; min-height: 42px; margin: 0; padding: 9px 10px; box-sizing: border-box; border-radius: 6px; background: white; font-size: 15px; line-height: 24px; }
+.composer-button { flex: 0 0 auto; min-height: 36px; margin: 0; padding: 0 16px; border-radius: 5px; background: #07a653; font-size: 14px; line-height: 36px; }
+.suggestion-row { gap: 7px; padding-bottom: 8px; }
+.suggestion-chip { margin: 0; min-height: 28px; padding: 0 10px; font-size: 12px; line-height: 28px; font-weight: 400; }
+.voice-meta-row { margin-bottom: 8px; }
+.voice-meta-text { font-size: 11px; }
+.composer-actions { margin-top: 8px; gap: 8px; flex-wrap: wrap; }
+.image-button, .voice-button { flex: 0 1 130px; min-height: 34px; margin: 0; font-size: 13px; line-height: 34px; border-radius: 5px; font-weight: 400; }
+.pending-image-row { gap: 10px; margin-bottom: 8px; }
+.pending-image { width: 52px; height: 52px; }
+.pending-image-row button { margin: 0; font-size: 12px; line-height: 28px; }
+.chat-notice, .chat-error { font-size: 12px; margin: 0 0 7px; line-height: 1.5; }
+.chat-page :deep(.h5-tabbar-fallback) { flex: 0 0 auto; }
+.chat-page :deep(.h5-tabbar-spacer) { height: calc(62px + env(safe-area-inset-bottom)); }
+.chat-page :deep(.h5-tabbar-shell) { height: calc(62px + env(safe-area-inset-bottom)); padding: 4px 12px env(safe-area-inset-bottom); box-sizing: border-box; box-shadow: none; }
+.chat-page :deep(.h5-tabbar-item) { padding: 3px 0; }
+.chat-page :deep(.h5-tabbar-icon) { width: 22px; height: 22px; }
+.chat-page :deep(.h5-tabbar-label) { margin-top: 2px; font-size: 11px; }
+@media (max-width: 480px) {
+  .page-header { padding: 8px 10px; }
+  .message-row { padding: 0 12px; }
+  .composer-card { padding: 8px; }
+  .input-row { gap: 6px; }
+  .bubble-card { max-width: 86%; }
 }
 </style>

@@ -1,5 +1,13 @@
 # RK3588 AI Baseline
 
+接手先读[机械臂现场交接](../../docs/04_部署与操作/OrangePi_RK3588_机械臂视觉抓取交接书.md)与[C-6.0.0 合并记录](../../docs/06_版本记录/C-6.0.0_合并记录.md)。先恢复 YOLO，再单独验证串口；二维追踪、动态抓取和交付方预设动作是不同入口。以下现场记录不代表当前板端。C-6.0.X 保留 ROS Noetic，机械臂继续独立运行。
+
+## 当前机械臂下位机入口（2026-10-11 确认）
+
+交付记录指向仓库 [合并固件](../../firmware/cleanscout_combined_controller/README.md)，当时 USART3 返回 `@INFO:COMBINED:1.0.0:ARM_V2!`。排查机械臂串口前先读[双串口协议](../../docs/03_通信协议/DUAL_UART_PROTOCOL.md)和[烧录及验收记录](../../docs/05_测试与验收/VERIFY/combined_dual_uart_controller_verification.md)，不要将旧独立机械臂固件当作实板当前实现。
+
+现有追踪与手工距离抓取使用 Legacy ASCII，Legacy 不需要心跳。查询版本用已核对只读的 `@INFO!`；不要以 `@HELLO:ARM_V2!` 代替版本查询，它会进入带 400 ms 看门狗的增强会话。最新连续抓取排查见 `RESTORE_REPORT.md` 第 68～69 节，实际六轴状态须重新读取。
+
 本目录记录 Orange Pi 5 Max 8GB 上 RK3588 NPU / RKNN / YOLO11 / USB 摄像头实时检测的已验证基线，并从 C-5.0.1 开始保存机械臂二维视觉追踪原型，从 C-5.1.1 开始新增 D430/D435 RGB-D 抓取预研管线。这里不是完整 Python 虚拟环境，也不是 RKNN Model Zoo 上游仓库镜像；仓库只保存能复现结论的轻量脚本、报告、任务书、overlay 和安全 demo。
 
 ## 硬件与系统

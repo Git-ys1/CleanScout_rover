@@ -2,15 +2,15 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "C-0.0.2: compile UNO (arduino-cli)",
-      "type": "shell",
+      "label": "C-6.0.0: STM32 combined static audit (no flash)",
+      "type": "process",
       "command": "powershell",
       "args": [
         "-NoProfile",
         "-ExecutionPolicy",
         "Bypass",
         "-File",
-        "${workspaceFolder}\\tools\\compile_uno_cli.ps1"
+        "${workspaceFolder}\\firmware\\cleanscout_combined_controller\\scripts\\static_audit.ps1"
       ],
       "group": {
         "kind": "build",
@@ -19,15 +19,13 @@
       "problemMatcher": []
     },
     {
-      "label": "compile UNO (arduino-builder)",
-      "type": "shell",
-      "command": "powershell",
+      "label": "C-6.0.0: OrangePi offline tests",
+      "type": "process",
+      "command": "python",
       "args": [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "${workspaceFolder}\\tools\\compile_uno.ps1"
+        "-X", "utf8", "-B", "-m", "pytest", "-p", "no:cacheprovider", "-q",
+        "${workspaceFolder}\\OrangePi\\rk3588_ai\\arm_grasp_pipeline",
+        "${workspaceFolder}\\OrangePi\\rk3588_ai\\arm_tracking_demo\\tools\\test_restore_safety.py"
       ],
       "problemMatcher": []
     }

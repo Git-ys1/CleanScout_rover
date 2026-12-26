@@ -12,7 +12,7 @@ attachRosEdgeRelayServer(server)
 attachAgentWsServer(server)
 attachCameraIngestWsServer(server)
 
-server.listen(port, () => {
+server.listen({ port, host: process.env.BACKEND_BIND_HOST || undefined }, () => {
   console.log(`V-1.7.0 backend service listening on http://127.0.0.1:${port}`)
   printRuntimeProfile()
 })

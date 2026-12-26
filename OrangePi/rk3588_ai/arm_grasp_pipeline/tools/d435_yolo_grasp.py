@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from dataclasses import asdict
 import json
 import math
 from pathlib import Path
 import sys
 import time
+import traceback
 
 import numpy as np
 
@@ -35,6 +37,7 @@ from arm_grasp_pipeline.serial_servo_adapter import SerialServoArmAdapter
 from arm_grasp_pipeline.target_depth import observe_depth_from_frame
 from arm_grasp_pipeline.target_tracker import TargetTracker
 from arm_grasp_pipeline.visual_centering import CenteringConfig, PWMVisualCentering
+from arm_grasp_pipeline.visual_tracking_debug import run_visual_tracking, tracking_overlay
 
 
 DEFAULT_CONFIG = ROOT / "config/arm_grasp_default.json"
@@ -57,7 +60,7 @@ def parse_args(argv=None):
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument(
         "--mode",
-        choices=("observe", "center", "pregrasp", "approach", "grasp", "legacy_fixed_view"),
+        choices=("observe", "center", "track", "pregrasp", "approach", "grasp", "legacy_fixed_view"),
         default="observe",
     )
     parser.add_argument("--closed_loop", type=str2bool, default=True)
@@ -82,6 +85,23 @@ def parse_args(argv=None):
     parser.add_argument("--max_frames", type=int, default=0)
     parser.add_argument("--center_duration_s", type=float, default=3.0)
     parser.add_argument("--prepare_center_pose", type=str2bool, default=True)
+    parser.add_argument("--track_duration_s", type=float, default=0.0,
+                        help="track time limit in seconds; 0 follows until stopped")
+    parser.add_argument("--track_reacquire", type=str2bool, default=True,
+                        help="track mode may reacquire a single stable target after loss")
+    parser.add_argument("--track_async_io", type=str2bool, default=True,
+                        help="keep YOLO/UI running while one serial operation is pending")
+    parser.add_argument("--track_streaming", type=str2bool, default=True,
+                        help="update tracking targets during motion instead of waiting per step")
+    parser.add_argument("--track_rate_hz", type=float, default=14.,
+                        help="maximum tracking update rate; actual rate depends on fresh frames/PRAD")
+    parser.add_argument("--track_max_pwm_step", type=int, default=60)
+    parser.add_argument("--track_step_ms", type=int, default=None,
+                        help="track only: duration of each bounded PWM adjustment")
+    parser.add_argument("--window_width", type=int, default=960)
+    parser.add_argument("--window_height", type=int, default=520)
+    parser.add_argument("--show_depth", type=str2bool, default=None,
+                        help="show depth colormap; track defaults to RGB to prioritize YOLO")
     parser.add_argument("--no_show", action="store_true")
     return parser.parse_args(argv)
 
@@ -185,7 +205,11 @@ def draw_depth(depth_m):
     valid = np.isfinite(depth_m) & (depth_m > 0.0)
     gray = np.zeros(depth_m.shape, dtype=np.uint8)
     if np.any(valid):
-        low, high = np.percentile(depth_m[valid], [5, 95])
+        # Display-only percentiles: the full depth image is still used for grasp measurements.
+        sample = depth_m[::4, ::4]
+        sample_valid = np.isfinite(sample) & (sample > 0.0)
+        values = sample[sample_valid] if np.any(sample_valid) else depth_m[valid]
+        low, high = np.percentile(values, [5, 95])
         gray[valid] = np.clip(
             (depth_m[valid] - low) / max(float(high - low), 1e-6) * 255.0,
             0,
@@ -210,9 +234,22 @@ class LiveObservationSource:
         self.stale_timeout = float(config["closed_loop"]["stale_frame_timeout_s"])
         self.save_dir = None if save_dir is None else Path(save_dir)
         self.show = bool(show)
+        self.show_depth = True
         self.frame_count = 0
-        self.inference_count = 0
         self.previous_depth_m = None
+        self.last_tracking_status = None
+        self.debug_context = {}
+        self.window_size = (960, 520)
+        self._window_ready = False
+        self.reset_requested = False
+        self.reacquire_ready = False
+        self.last_tracking_diagnostics = {}
+        self._last_saved_monotonic = float("-inf")
+        self.debug_save_interval_s = 0.0
+        self.debug_latest_interval_s = 0.0
+        self._last_latest_monotonic = float("-inf")
+        self._fps_started = time.monotonic()
+        self._fps_frames = 0
         if self.save_dir is not None:
             self.save_dir.mkdir(parents=True, exist_ok=True)
 
@@ -240,22 +277,52 @@ class LiveObservationSource:
         )
 
     def _save_debug(self, frame, detections, tracking, depth):
-        if cv2 is None:
+        if cv2 is None or (not self.show and self.save_dir is None):
             return
-        color = frame.color_bgr.copy()
-        for box in detections:
-            cv2.rectangle(color, (box.x1, box.y1), (box.x2, box.y2), (255, 0, 0), 2)
-        if tracking.bbox is not None:
-            box = tracking.bbox
-            cv2.rectangle(color, (box.x1, box.y1), (box.x2, box.y2), (0, 255, 0), 3)
+        color = tracking_overlay(frame, detections, tracking, depth, self.config, self.debug_context)
+        depth_image = None
+        if self.show_depth:
+            depth_image = draw_depth(frame.depth_m)
+            padded_depth = cv2.copyMakeBorder(depth_image, color.shape[0]-depth_image.shape[0],
+                                              0, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+            debug_image = np.concatenate([color, padded_depth], axis=1)
+        else:
+            debug_image = color
+        now = time.monotonic()
+        if self.save_dir is not None and now - self._last_latest_monotonic >= self.debug_latest_interval_s:
+            cv2.imwrite(str(self.save_dir / "latest_debug.jpg"), debug_image)
+            self._last_latest_monotonic = now
         if self.show:
-            cv2.imshow("D435 Dynamic Closed Loop", np.concatenate([color, draw_depth(frame.depth_m)], axis=1))
-            cv2.waitKey(1)
-        if self.save_dir is None or not tracking.motion_allowed:
+            name = "D435 Dynamic Closed Loop"
+            if not self._window_ready:
+                cv2.namedWindow(name, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+                cv2.resizeWindow(name, *self.window_size)
+                self._window_ready = True
+            cv2.imshow(name, debug_image)
+            key = cv2.waitKey(1) & 0xff
+            try:
+                visible = cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE)
+                # Orange Pi's GTK backend returns -1 for unsupported VISIBLE;
+                # AUTOSIZE is 0 for our existing resizable window, not "closed".
+                closed = (cv2.getWindowProperty(name, cv2.WND_PROP_AUTOSIZE) < 0
+                          if visible < 0 else visible == 0)
+            except cv2.error:
+                closed = True
+            if key in (27, ord("q"), ord("Q")) or closed:
+                raise KeyboardInterrupt("operator closed visual tracking")
+            if key in (ord("r"), ord("R")) and self.debug_context.get("mode") == "track":
+                self.reset_requested = True
+        if (self.save_dir is None or not tracking.motion_allowed
+                or self.debug_context.get("mode") == "track"):
             return
+        now = time.monotonic()
+        if now - self._last_saved_monotonic < self.debug_save_interval_s:
+            return
+        self._last_saved_monotonic = now
         stem = "frame_{:06d}".format(self.frame_count)
         cv2.imwrite(str(self.save_dir / (stem + "_rgb.jpg")), frame.color_bgr)
-        cv2.imwrite(str(self.save_dir / (stem + "_depth.png")), draw_depth(frame.depth_m))
+        cv2.imwrite(str(self.save_dir / (stem + "_depth.png")),
+                    draw_depth(frame.depth_m) if depth_image is None else depth_image)
         cv2.imwrite(str(self.save_dir / (stem + "_overlay.jpg")), color)
         stats = np.zeros((300, 720, 3), dtype=np.uint8)
         fields = [] if depth is None else [
@@ -268,20 +335,33 @@ class LiveObservationSource:
             cv2.putText(stats, line, (15, 45 + 55 * index), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
         cv2.imwrite(str(self.save_dir / (stem + "_depth_roi_stats.png")), stats)
 
-    def next_observation(self, after_monotonic, expected_track_id):
+    def next_observation(self, after_monotonic, expected_track_id, *, wait_stable=True):
         barrier = float(after_monotonic)
-        for _ in range(121):
+        for _ in range(121 if wait_stable else 1):
             frame = self.source.read_fresh_after(
                 barrier,
                 max_age_s=self.stale_timeout,
                 require_aligned_rgbd=True,
             )
             self.frame_count += 1
-            detections, _ = self.detector.infer(frame.color_bgr)
-            self.inference_count += 1
+            infer_started = time.perf_counter()
+            detections, npu_ms = self.detector.infer(frame.color_bgr)
+            self._fps_frames += 1
+            elapsed = time.monotonic() - self._fps_started
+            if elapsed >= 1.0:
+                self.debug_context["yolo_fps"] = round(self._fps_frames / elapsed, 1)
+                self._fps_started = time.monotonic()
+                self._fps_frames = 0
+            self.debug_context["npu_ms"] = round(float(npu_ms), 1)
+            self.debug_context["yolo_total_ms"] = round((time.perf_counter() - infer_started) * 1000, 1)
             candidates = [box for box in detections if box.score >= self.confidence]
             candidate_depths = []
             for bbox in candidates:
+                # Other classes remain visible as YOLO boxes; only tracking targets need depth.
+                if (self.debug_context.get("mode") == "track" and self.tracker.target_class
+                        and bbox.cls != self.tracker.target_class):
+                    candidate_depths.append(None)
+                    continue
                 measured = observe_depth_from_frame(
                     frame,
                     bbox,
@@ -289,6 +369,22 @@ class LiveObservationSource:
                     pixel_xy=self._depth_sample_pixel(bbox),
                 )
                 candidate_depths.append(measured.depth_m if measured.ok else None)
+            matching = [(box, distance) for box, distance in zip(candidates, candidate_depths)
+                        if not self.tracker.target_class or box.cls == self.tracker.target_class]
+            tracking_only = self.debug_context.get("mode") == "track"
+            self.reacquire_ready = (
+                self.tracker.can_acquire([box for box, _ in matching],
+                                         image_shape=frame.color_bgr.shape[:2])
+                if tracking_only else len(matching) == 1 and matching[0][1] is not None
+            )
+            previous = self.tracker.last_observed_target
+            self.last_tracking_diagnostics = {
+                "frame": self.frame_count,
+                "previous_target": None if previous is None else previous.as_dict(),
+                "candidates": [{"class": box.cls, "score": box.score,
+                                "bbox": [box.x1, box.y1, box.x2, box.y2], "depth_m": distance}
+                               for box, distance in matching],
+            }
             tracking = self.tracker.update_result(
                 candidates,
                 frame.monotonic_timestamp,
@@ -296,6 +392,21 @@ class LiveObservationSource:
                 depths_m=candidate_depths,
                 now_monotonic_s=frame.arrival_monotonic_timestamp,
             )
+            status = tracking.status.value
+            if status != self.last_tracking_status or (
+                not tracking.motion_allowed and self.frame_count % 30 == 0
+            ):
+                print("TRACKING_STATUS " + json.dumps({
+                    "frame": self.frame_count,
+                    "tracking": tracking.as_dict(),
+                    "detections": [
+                        {"class": box.cls, "score": box.score,
+                         "bbox": [box.x1, box.y1, box.x2, box.y2],
+                         "depth_m": depth_m}
+                        for box, depth_m in zip(candidates, candidate_depths)
+                    ],
+                }, ensure_ascii=False), flush=True)
+            self.last_tracking_status = status
             depth = None
             pixel = None
             if tracking.bbox is not None:
@@ -306,7 +417,7 @@ class LiveObservationSource:
                     tracking.bbox,
                     self.depth_config,
                     pixel_xy=depth_pixel,
-                    previous_depth_m=self.previous_depth_m,
+                    previous_depth_m=None if tracking_only else self.previous_depth_m,
                     max_depth_jump_m=float(
                         self.depth_config.get(
                             "max_depth_jump_m",
@@ -321,7 +432,7 @@ class LiveObservationSource:
                 expected_track_id is not None
                 and (tracking.lost or tracking.ambiguous or tracking.switched or not tracking.ok)
             )
-            if tracking.motion_allowed or terminal_association_failure:
+            if not wait_stable or tracking.motion_allowed or terminal_association_failure:
                 return DynamicObservation(
                     acquired_monotonic=frame.monotonic_timestamp,
                     frame_timestamp=frame.device_timestamp_ms,
@@ -338,7 +449,13 @@ class LiveObservationSource:
                     depth_m=frame.depth_m,
                 )
             barrier = frame.monotonic_timestamp
-        raise RuntimeError("target did not become stable within 121 fresh frames")
+        raise RuntimeError(
+            "target did not become stable within 121 fresh frames: "
+            "status={} reason={} candidates={}".format(
+                tracking.status.value, tracking.association_reason,
+                tracking.candidate_count,
+            )
+        )
 
 
 def print_runtime_configuration(config, frames, print_transforms=True, print_compensation=True):
@@ -377,7 +494,37 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     if args.max_frames < 0 or args.max_approach_iterations < 0:
         raise ValueError("frame/iteration limits must be non-negative")
+    if args.window_width < 320 or args.window_height < 240:
+        raise ValueError("window must be at least 320 x 240")
+    if args.mode == "track":
+        if not math.isfinite(args.track_duration_s) or args.track_duration_s < 0:
+            raise ValueError("track_duration_s must be finite and non-negative (0 = continuous)")
+        if args.prepare_center_pose:
+            raise ValueError("track starts from current pose; specify --prepare_center_pose false")
+        if args.track_step_ms is None:
+            args.track_step_ms = 100 if args.track_streaming else 150
+        if not 100 <= args.track_step_ms <= 1000:
+            raise ValueError("track_step_ms must be in 100..1000")
+        if not math.isfinite(args.track_rate_hz) or not 1 <= args.track_rate_hz <= 14:
+            raise ValueError("track_rate_hz must be in 1..14")
+        if not 1 <= args.track_max_pwm_step <= 60:
+            raise ValueError("track_max_pwm_step must be in 1..60")
+        if args.track_streaming and not args.track_async_io:
+            raise ValueError("streaming requires --track_async_io true")
     config = load_config(args.config)
+    if args.mode == "track":
+        config["visual_centering"]["duration_ms"] = args.track_step_ms
+        config["visual_centering"]["interval_s"] = 0.0
+        config["serial"]["motion_settle_s"] = 0.02
+        config["target_tracker"]["stable_frames"] = 2
+        config["target_tracker"]["recovery_stable_frames"] = 1
+        config["target_tracker"]["use_depth_association"] = False
+        config["visual_centering"]["dead_zone_px"] = 18.
+        if args.track_streaming:
+            config["visual_centering"]["max_pwm_step"] = args.track_max_pwm_step
+            config["visual_centering"]["yaw_pwm_per_px"] *= 4.
+            # Both axes use the selected step limit; keep proportional gains near center.
+            config["visual_centering"]["pitch_max_pwm_step"] = args.track_max_pwm_step
     if args.max_approach_iterations:
         config["closed_loop"]["max_approach_iterations"] = args.max_approach_iterations
     if args.target_class:
@@ -387,7 +534,7 @@ def main(argv=None) -> int:
         return run_legacy_fixed_view(args, config)
     if args.mode in ("approach", "grasp") and not args.closed_loop:
         raise ValueError("approach/grasp forbid --closed_loop false")
-    motion_mode = args.mode in ("center", "pregrasp", "approach", "grasp")
+    motion_mode = args.mode in ("center", "track", "pregrasp", "approach", "grasp")
     if motion_mode and not args.dry_run and not args.enable_arm:
         raise ValueError("real motion requires explicit --enable_arm")
     if args.mode == "observe" and args.enable_arm:
@@ -399,11 +546,16 @@ def main(argv=None) -> int:
     )
     serial_cfg = config["serial"]
     grasp_cfg = config["grasp"]
+    initial_mock_pwms = list(serial_cfg["initial_dry_run_pwms"])
+    if args.mode == "track":
+        # The legacy mock starts Servo005 at 1500. Model an already open
+        # gripper for following; this constructor value never writes hardware.
+        initial_mock_pwms[5] = int(grasp_cfg["gripper_open_pwm"])
     adapter = SerialServoArmAdapter(
         port=args.serial_port or serial_cfg["port"],
         baudrate=args.baudrate or int(serial_cfg["baudrate"]),
         dry_run=args.dry_run,
-        initial_pwms=serial_cfg["initial_dry_run_pwms"],
+        initial_pwms=initial_mock_pwms,
         readback_retries=serial_cfg["readback_retries"],
         readback_timeout_s=serial_cfg["readback_timeout_s"],
         readback_tolerance_pwm=serial_cfg["readback_tolerance_pwm"],
@@ -419,6 +571,9 @@ def main(argv=None) -> int:
         str(Path(args.save_dir).expanduser() / "grasp_events.jsonl") if args.save_dir else ""
     )
     logger = JsonlGraspLogger(metrics_path)
+    if args.mode == "track":
+        # The full history stays in JSONL, not in an ever-growing RAM list.
+        logger.records = deque(maxlen=256)
     machine = DynamicGraspStateMachine(
         arm,
         frames,
@@ -469,12 +624,34 @@ def main(argv=None) -> int:
         save_dir=args.save_dir or None,
         show=not args.no_show,
     )
+    live.debug_context.update(mode=args.mode, dry_run=bool(adapter.dry_run), phase="starting")
+    live.window_size = (args.window_width, args.window_height)
+    live.show_depth = args.mode != "track" if args.show_depth is None else args.show_depth
+    if args.mode == "track":
+        live.debug_latest_interval_s = 1.0
     outcome = None
+    runtime_step = "detector_start"
     try:
         detector.start()
+        runtime_step = "camera_start"
         camera.start()
+        # start() alone does not prove frames are arriving. Check a fresh,
+        # aligned RGB-D pair before connecting serial or preparing any pose.
+        runtime_step = "camera_preflight"
+        ready = camera.read_fresh_after(
+            time.monotonic(),
+            max_age_s=float(config["closed_loop"]["stale_frame_timeout_s"]),
+            require_aligned_rgbd=True,
+        )
+        print("CAMERA_READY " + json.dumps({
+            "frame_number": ready.frame_number,
+            "device_timestamp_ms": ready.device_timestamp_ms,
+            "fps": rs_cfg["fps"],
+        }), flush=True)
+        runtime_step = "serial_connect"
         if not args.dry_run:
             adapter.connect()  # observe uses PRAD read-only; no command is sent here.
+        runtime_step = args.mode
         if args.mode == "observe":
             limit = args.max_frames or 1
             for _ in range(limit):
@@ -499,6 +676,13 @@ def main(argv=None) -> int:
                     "depth": machine._depth_dict(context.observation.depth_observation),
                 }, ensure_ascii=False))
             outcome = machine.outcome(True, "observe complete")
+        elif args.mode == "track":
+            outcome = run_visual_tracking(live, arm, machine, config, args.track_duration_s,
+                                         dry_run=adapter.dry_run,
+                                         auto_reacquire=args.track_reacquire,
+                                         async_io=args.track_async_io,
+                                         streaming=args.track_streaming,
+                                         control_rate_hz=args.track_rate_hz)
         elif args.mode == "center":
             center_cfg = dict(config["visual_centering"])
             if not bool(center_cfg.get("enabled", False)):
@@ -528,9 +712,13 @@ def main(argv=None) -> int:
             iterations = 0
             while time.monotonic() < deadline:
                 observation = live.next_observation(barrier, None)
+                if time.monotonic() >= deadline:
+                    break
                 if observation.bbox is None or not observation.track_stable:
                     raise RuntimeError("visual centering lost stable bottle")
                 snapshot = arm.get_actual_pwm_snapshot()
+                if time.monotonic() >= deadline:
+                    break
                 updates = centerer.command(
                     observation.bbox,
                     observation.image_shape_hw,
@@ -579,6 +767,20 @@ def main(argv=None) -> int:
         else:
             stage = resolve_stage(args)
             outcome = machine.run_to_stage(live, stage)
+    except KeyboardInterrupt:
+        outcome = (machine.outcome(True, "operator interrupted; hold last pose") if args.mode == "track"
+                   else machine._fail("operator interrupted; hold last pose"))
+    except (RuntimeError, OSError, ValueError) as exc:
+        reason = "{}: {}: {}".format(runtime_step, type(exc).__name__, exc)
+        logger.log({
+            "wall_time": time.time(), "monotonic_time": time.monotonic(),
+            "event": "RUNTIME_ERROR", "step": runtime_step,
+            "exception": type(exc).__name__, "detail": str(exc),
+            "traceback": traceback.format_exc(),
+            "automatic_motion_retry": False,
+        })
+        print("ERROR " + reason, file=sys.stderr, flush=True)
+        outcome = machine._fail(reason)
     finally:
         logger.close()
         # Never call stop()/PDST automatically: the heavy arm must hold.

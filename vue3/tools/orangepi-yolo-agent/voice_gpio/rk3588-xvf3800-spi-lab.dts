@@ -1,0 +1,19 @@
+/dts-v1/;
+/plugin/;
+
+/* Experimental transport for end-to-end tests with external clocks.
+ * Apply to a duplicate DTB before using on a bench. */
+&spi0 {
+    status = "okay";
+    spi-slave;
+    rockchip,cs-inactive-disable;
+    #address-cells = <0>;
+    #size-cells = <0>;
+    pinctrl-names = "default";
+    pinctrl-0 = <&spi0m2_cs0 &spi0m2_pins>;
+
+    slave {
+        compatible = "rockchip,spidev";
+        spi-max-frequency = <3072000>;
+    };
+};

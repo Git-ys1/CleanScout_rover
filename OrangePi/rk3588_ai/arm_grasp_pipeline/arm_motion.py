@@ -43,6 +43,10 @@ class MotionSafetyError(RuntimeError):
     """Raised when measured arm state violates a non-negotiable gate."""
 
 
+class TrackingFeedbackExpired(MotionSafetyError):
+    """Local feedback expired before any tracking bytes were written."""
+
+
 @dataclass(frozen=True)
 class ActualArmPose:
     matrix: np.ndarray
@@ -87,6 +91,15 @@ class MotionResult:
             readback_snapshot=result.snapshot,
             readback_mismatches=dict(result.mismatches),
         )
+
+
+@dataclass(frozen=True)
+class TrackingWrite:
+    """A tracking target was written, not a claim that its motion has finished."""
+    command: str
+    sent_monotonic: float
+    simulated: bool
+    readback_snapshot: PWMReadbackSnapshot
 
 
 class ArmMotion:
@@ -300,6 +313,33 @@ class ArmMotion:
             matrix, "legacy_reference_tool_matrix"
         ).copy()
         self.last_ik = None
+
+    def stream_tracking_assignments(self, assignments, duration_ms, snapshot,
+                                    max_step=60, gripper_open_pwm=1112) -> TrackingWrite:
+        """Update only yaw/pitch without waiting for the previous interpolation.
+
+        The caller serializes writes and refreshes all six PRAD values. Grasp
+        and fixed action scripts continue to use execute_assignments instead.
+        """
+        if not assignments or not set(assignments).issubset({0, 3}):
+            raise MotionSafetyError("tracking may only update Servo000/003")
+        if not 1 <= int(max_step) <= 60 or not 100 <= int(duration_ms) <= 1000:
+            raise MotionSafetyError("tracking step or duration is outside its allowed range")
+        if set(snapshot.pwms) != set(range(6)):
+            raise MotionSafetyError("tracking requires all six PRAD values")
+        if not self.adapter.dry_run and snapshot.simulated:
+            raise MotionSafetyError("simulated feedback cannot authorize a real tracking write")
+        self._validate_snapshot(snapshot)
+        if not 0 <= time.monotonic() - snapshot.monotonic_timestamp <= .25:
+            raise TrackingFeedbackExpired("tracking feedback is stale")
+        if int(snapshot.pwms[5]) != int(gripper_open_pwm):
+            raise MotionSafetyError("tracking requires the gripper already open")
+        normalized = self._validate_assignments(assignments)
+        if any(abs(pwm - snapshot.pwms[servo_id]) > int(max_step)
+               for servo_id, pwm in normalized.items()):
+            raise MotionSafetyError("tracking correction exceeds its PWM step")
+        command = self.adapter.send_partial_pwm_command(normalized, int(duration_ms))
+        return TrackingWrite(command, time.monotonic(), self.adapter.dry_run, snapshot)
 
     def execute_assignments(
         self, assignments, duration_ms: int, ik=None

@@ -1,7 +1,9 @@
 <script>
+import { useThermalStore } from './stores/thermal.js'
 export default {
   onLaunch() {
     console.log('V line control shell launched')
+    useThermalStore().start()
   },
   onShow() {
     console.log('V line control shell visible')

@@ -25,7 +25,7 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import { useAuthStore } from '../../stores/auth.js'
 import { redirectIfLoggedIn } from '../../utils/auth-guard.js'
 
@@ -37,8 +37,10 @@ const form = reactive({
   confirmPassword: '',
 })
 
+let next = ''
+onLoad(options => { next = ['patrol','record'].includes(options?.next) ? options.next : '' })
 onShow(async () => {
-  await redirectIfLoggedIn()
+  await redirectIfLoggedIn(next)
 })
 
 async function handleRegister() {
@@ -69,9 +71,7 @@ async function handleRegister() {
       title: '注册成功，请登录',
       icon: 'success',
     })
-    setTimeout(() => {
-      uni.reLaunch({ url: '/pages/auth/login' })
-    }, 180)
+    setTimeout(goLogin, 180)
   } catch (error) {
     uni.showToast({
       title: error.message || '注册失败',
@@ -83,7 +83,7 @@ async function handleRegister() {
 }
 
 function goLogin() {
-  uni.reLaunch({ url: '/pages/auth/login' })
+  uni.reLaunch({ url: '/pages/auth/login' + (next ? '?next='+next : '') })
 }
 </script>
 

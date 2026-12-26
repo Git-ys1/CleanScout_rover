@@ -183,6 +183,8 @@ class TargetTracker:
         max_lost_frames: int = 3,
         stable_frames: int = 5,
         max_observation_age_s: Optional[float] = None,
+        use_depth_association: bool = True,
+        recovery_stable_frames: Optional[int] = None,
     ) -> None:
         self.target_class = None if target_class is None else str(target_class)
         self.initial_strategy = str(initial_strategy).strip().lower()
@@ -195,6 +197,9 @@ class TargetTracker:
         self.ambiguity_margin = float(ambiguity_margin)
         self.max_lost_frames = int(max_lost_frames)
         self.stable_frames = int(stable_frames)
+        self.use_depth_association = bool(use_depth_association)
+        self.recovery_stable_frames = (self.stable_frames if recovery_stable_frames is None
+                                       else int(recovery_stable_frames))
         self.max_observation_age_s = (
             None if max_observation_age_s is None else float(max_observation_age_s)
         )
@@ -212,6 +217,8 @@ class TargetTracker:
             raise ValueError("max_lost_frames must be non-negative")
         if self.stable_frames < 1:
             raise ValueError("stable_frames must be at least 1")
+        if self.recovery_stable_frames < 1:
+            raise ValueError("recovery_stable_frames must be at least 1")
         if self.max_observation_age_s is not None and self.max_observation_age_s <= 0.0:
             raise ValueError("max_observation_age_s must be positive")
 
@@ -219,6 +226,7 @@ class TargetTracker:
         self._locked: Optional[TrackedTarget] = None
         self._expired_lock_id: Optional[int] = None
         self._last_update_timestamp: Optional[float] = None
+        self._confirmed_track_id: Optional[int] = None
         self.last_result = TrackingResult(
             status=TrackingStatus.NO_TARGET,
             target=None,
@@ -251,6 +259,7 @@ class TargetTracker:
         self._locked = None
         self._expired_lock_id = None
         self._last_update_timestamp = None
+        self._confirmed_track_id = None
         if reset_id_counter:
             self._next_track_id = 1
         self.last_result = TrackingResult(
@@ -345,6 +354,20 @@ class TargetTracker:
         center_score = max(0.0, 1.0 - distance / half_diagonal)
         return 0.75 * center_score + 0.25 * confidence
 
+    def _rank_initial(self, candidates, image_shape):
+        return sorted(
+            ((self._initial_similarity(candidate, image_shape), candidate) for candidate in candidates),
+            key=lambda item: item[0],
+            reverse=True,
+        )
+
+    def can_acquire(self, detections, *, image_shape=None) -> bool:
+        """Check initial selection without clearing a lock or authorising motion."""
+        candidates = self._class_candidates(self._normalise_candidates(detections, None))
+        ranked = self._rank_initial(candidates, image_shape)
+        return bool(ranked and (len(ranked) == 1 or
+                               ranked[0][0] - ranked[1][0] >= self.ambiguity_margin))
+
     def _acquire(
         self,
         candidates: Sequence[DetectionCandidate],
@@ -371,11 +394,7 @@ class TargetTracker:
             )
             self.last_result = result
             return result
-        ranked = sorted(
-            ((self._initial_similarity(candidate, image_shape), candidate) for candidate in candidates),
-            key=lambda item: item[0],
-            reverse=True,
-        )
+        ranked = self._rank_initial(candidates, image_shape)
         gap = None
         if len(ranked) > 1:
             gap = float(ranked[0][0] - ranked[1][0])
@@ -406,6 +425,7 @@ class TargetTracker:
         )
         self._next_track_id += 1
         self._locked = track
+        self._confirmed_track_id = track.track_id if track.stable else None
         result = TrackingResult(
             TrackingStatus.ACQUIRED,
             track,
@@ -428,10 +448,10 @@ class TargetTracker:
         if iou < self.min_iou and center_distance > self.max_center_distance_px:
             return None
         if iou < self.min_iou and (
-            previous.depth_m is None or candidate.depth_m is None
+            not self.use_depth_association or previous.depth_m is None or candidate.depth_m is None
         ):
             # Center proximity alone cannot distinguish two similar bottles.
-            # A non-overlapping reassociation therefore requires depth evidence.
+            # RGB-only following requires overlap; other modes may use depth.
             return None
         if previous.lost_count > 0 and iou < self.min_iou:
             # After an actual missed frame, accepting a non-overlapping box can
@@ -445,7 +465,8 @@ class TargetTracker:
         if size_ratio > self.max_size_ratio:
             return None
         depth_difference = None
-        if previous.depth_m is not None and candidate.depth_m is not None:
+        if (self.use_depth_association and previous.depth_m is not None
+                and candidate.depth_m is not None):
             depth_difference = abs(float(previous.depth_m) - float(candidate.depth_m))
             if depth_difference > self.max_depth_difference_m:
                 return None
@@ -576,6 +597,9 @@ class TargetTracker:
         best = associations[0]
         previous = self._locked
         consecutive_hits = previous.consecutive_hits + 1 if previous.lost_count == 0 else 1
+        required_hits = (self.recovery_stable_frames
+            if previous.lost_count > 0 and self._confirmed_track_id == previous.track_id
+            else self.stable_frames)
         track = TrackedTarget(
             track_id=previous.track_id,
             bbox=best.candidate.bbox,
@@ -586,10 +610,12 @@ class TargetTracker:
             observation_timestamp=timestamp,
             depth_m=best.candidate.depth_m,
             consecutive_hits=consecutive_hits,
-            stable=consecutive_hits >= self.stable_frames,
+            stable=consecutive_hits >= required_hits,
             association_score=best.similarity,
         )
         self._locked = track
+        if track.stable:
+            self._confirmed_track_id = track.track_id
         result = TrackingResult(
             TrackingStatus.TRACKING,
             track,

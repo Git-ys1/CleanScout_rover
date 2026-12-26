@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Network xmlns="http://www.xmos.com"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.xmos.com http://www.xmos.com">
+  <Type>Board</Type>
+  <Name>ReSpeaker XVF3800 QF60B UART capture</Name>
+  <Declarations>
+    <Declaration>tileref tile[2]</Declaration>
+  </Declarations>
+  <Packages>
+    <Package id="0" Type="XS3-UnA-1024-QF60B">
+      <Nodes>
+        <Node Id="0" InPackageId="0" Type="XS3-L16A-1024"
+              Oscillator="24MHz" SystemFrequency="600MHz" ReferenceFrequency="100MHz">
+          <Boot>
+            <Source Location="bootFlash"/>
+          </Boot>
+          <Tile Number="0" Reference="tile[0]">
+            <Port Location="XS1_PORT_1B" Name="PORT_SQI_CS"/>
+            <Port Location="XS1_PORT_1C" Name="PORT_SQI_SCLK"/>
+            <Port Location="XS1_PORT_4B" Name="PORT_SQI_SIO"/>
+            <Port Location="XS1_PORT_4F" Name="PORT_BOARD_MUTE"/>
+            <Port Location="XS1_PORT_1L" Name="PORT_MIC_MCLK"/>
+            <Port Location="XS1_PORT_1M" Name="PORT_MIC_PDM_CLOCK"/>
+            <Port Location="XS1_PORT_8D" Name="PORT_MIC_PDM_DATA"/>
+            <Port Location="XS1_PORT_1N" Name="PORT_PLAYBACK_SCL"/>
+            <Port Location="XS1_PORT_1O" Name="PORT_PLAYBACK_SDA"/>
+          </Tile>
+          <Tile Number="1" Reference="tile[1]">
+            <Port Location="XS1_PORT_1G" Name="PORT_AUDIO_UART_TX"/>
+            <Port Location="XS1_PORT_1A" Name="PORT_DAC_DATA"/>
+            <Port Location="XS1_PORT_1B" Name="PORT_DAC_LRCLK"/>
+            <Port Location="XS1_PORT_1C" Name="PORT_DAC_BCLK"/>
+            <Port Location="XS1_PORT_1D" Name="PORT_DAC_MCLK"/>
+          </Tile>
+        </Node>
+      </Nodes>
+    </Package>
+  </Packages>
+  <ExternalDevices>
+    <!-- XMOS XVF3800 reference QSPI geometry for host-side upgrade packaging. -->
+    <Device NodeId="0" Tile="0" Class="SQIFlash" Name="bootFlash"
+            PageSize="256" SectorSize="4096" NumPages="8192">
+      <Attribute Name="PORT_SQI_CS" Value="PORT_SQI_CS"/>
+      <Attribute Name="PORT_SQI_SCLK" Value="PORT_SQI_SCLK"/>
+      <Attribute Name="PORT_SQI_SIO" Value="PORT_SQI_SIO"/>
+    </Device>
+  </ExternalDevices>
+  <JTAGChain>
+    <JTAGDevice NodeId="0"/>
+  </JTAGChain>
+</Network>
