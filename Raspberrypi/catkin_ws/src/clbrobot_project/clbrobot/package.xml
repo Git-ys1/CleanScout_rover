@@ -11,10 +11,11 @@
 
   <depend>csrpi_base_bridge</depend>
   <depend>geometry_msgs</depend>
-  <depend>laser_scan_matcher</depend>
-  <depend>mpu6050_i2c_bridge</depend>
+  <exec_depend>laser_scan_matcher</exec_depend>
+  <exec_depend>mpu6050_i2c_bridge</exec_depend>
   <depend>nav_msgs</depend>
-  <depend>rosbridge_server</depend>
+  <exec_depend>rosbridge_server</exec_depend>
+  <exec_depend>gmapping</exec_depend>
   <depend>rospy</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>

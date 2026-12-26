@@ -1,0 +1,39 @@
+<launch>
+  <!-- Software-only entry. No sensor wait, hardware driver or automatic goal. -->
+  <arg name="mode" default="nav" />
+  <arg name="start_rviz" default="false" />
+  <param name="use_sim_time" value="false" />
+
+  <include file="$(find clbrobot)/launch/robot_state_publisher.launch" />
+  <node pkg="csrpi_base_bridge" type="rf1_vel_to_odom.py" name="rf1_vel_to_odom" output="screen" required="true">
+    <param name="k_m" value="0.342587" />
+    <param name="odom_frame" value="odom" />
+    <param name="base_frame" value="base_link" />
+    <param name="publish_tf" value="true" />
+    <param name="vel_timeout_sec" value="0.5" />
+    <param name="publish_rate_hz" value="30" />
+  </node>
+  <!-- Keep all existing safety limits and timeouts unchanged. -->
+  <include file="$(find csrpi_base_bridge)/launch/cmd_vel_safety_gate.launch">
+    <arg name="input_topic" value="/cmd_vel_nav" />
+    <arg name="output_topic" value="/cmd_vel" />
+  </include>
+
+  <group if="$(eval arg('mode') == 'nav')">
+    <include file="$(find clbrobot)/launch/nav/navigation_406_rf1_teb.launch">
+      <arg name="map_file" value="$(find clbrobot)/maps/407-5.22-2120.yaml" />
+      <arg name="odom_frame_id" value="odom" />
+      <arg name="odom_topic" value="/odom" />
+      <arg name="cmd_vel_topic" value="/cmd_vel_nav" />
+    </include>
+  </group>
+  <group if="$(eval arg('mode') == 'mapping')">
+    <include file="$(find clbrobot)/launch/slam/slam_406_lsm.launch">
+      <arg name="start_lsm" value="false" />
+      <arg name="scan_topic" value="/scan" />
+      <arg name="odom_frame" value="odom" />
+      <arg name="base_frame" value="base_link" />
+    </include>
+  </group>
+  <node if="$(arg start_rviz)" pkg="rviz" type="rviz" name="rviz" output="screen" />
+</launch>
