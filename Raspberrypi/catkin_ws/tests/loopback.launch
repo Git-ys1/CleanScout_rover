@@ -1,0 +1,22 @@
+<launch>
+  <!-- Private test master, pseudo-terminal and loopback WebSocket only. -->
+  <arg name="pty"/>
+  <arg name="endpoint"/>
+  <include file="$(find csrpi_base_bridge)/launch/cmd_vel_safety_gate.launch"/>
+  <include file="$(find clbrobot)/launch/bringup_rf1_min.launch">
+    <arg name="rf1_port" value="$(arg pty)"/>
+    <arg name="rf1_fallback_port" value=""/>
+  </include>
+  <node pkg="csrpi_base_bridge" type="rf1_vel_to_odom.py" name="rf1_vel_to_odom" required="true"/>
+  <include file="$(find csrpi_edge_relay)/launch/edge_relay.launch">
+    <arg name="enabled" value="true"/>
+    <arg name="url" value="$(arg endpoint)"/>
+    <arg name="fallback_url" value=""/>
+    <arg name="allow_fan_control" value="false"/>
+    <arg name="allow_manual_control" value="true"/>
+    <arg name="publish_cmd_vel" value="true"/>
+    <arg name="toggle_motion_enabled" value="false"/>
+    <arg name="cmd_vel_topic" value="/cmd_vel_nav"/>
+    <arg name="odom_topic" value="/odom"/>
+  </include>
+</launch>

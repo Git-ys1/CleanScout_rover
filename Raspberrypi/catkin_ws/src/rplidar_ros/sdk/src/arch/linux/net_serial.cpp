@@ -42,6 +42,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 
 #include <time.h>
 #include "hal/types.h"
@@ -101,6 +102,12 @@ bool raw_serial::open(const char * portname, uint32_t baudrate, uint32_t flags)
     serial_fd = ::open(portname, O_RDWR | O_NOCTTY | O_NDELAY);
 
     if (serial_fd == -1) return false;
+    // Keep another unprivileged process from taking over the live scanner.
+    if (::flock(serial_fd, LOCK_EX | LOCK_NB) != 0 || ioctl(serial_fd, TIOCEXCL) != 0) {
+        ::close(serial_fd);
+        serial_fd = -1;
+        return false;
+    }
 
     
 

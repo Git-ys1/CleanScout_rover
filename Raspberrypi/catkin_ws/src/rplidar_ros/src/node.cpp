@@ -220,7 +220,7 @@ int main(int argc, char * argv[]) {
     nh_private.param<int>("shield_start_angle", shield_start_angle, 0);
     nh_private.param<int>("shield_end_angle", shield_end_angle, 45);
     nh_private.param<bool>("symmetry", symmetry, true);
-    nh_private.param<std::string>("serial_port", serial_port, "/dev/ttyUSB0"); 
+    nh_private.param<std::string>("serial_port", serial_port, "/dev/clblidar");
     nh_private.param<int>("serial_baudrate", serial_baudrate, 115200/*256000*/);//ros run for A1 A2, change to 256000 if A3
     nh_private.param<std::string>("frame_id", frame_id, "laser_frame");
     nh_private.param<bool>("inverted", inverted, false);

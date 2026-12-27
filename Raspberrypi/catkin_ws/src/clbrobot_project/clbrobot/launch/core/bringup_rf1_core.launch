@@ -1,6 +1,6 @@
 <launch>
-  <arg name="rf1_port" default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0" />
-  <arg name="rf1_fallback_port" default="/dev/ttyUSB1" />
+  <arg name="rf1_port" default="/dev/clbbase" />
+  <arg name="rf1_fallback_port" default="" />
   <arg name="rf1_baud" default="115200" />
   <arg name="send_rate_hz" default="50.0" />
   <arg name="cmd_vel_timeout" default="0.4" />

@@ -1,0 +1,9 @@
+# Orange Pi 5 MAX: dedicated direct sockets, not USB enumeration numbers.
+# USB serial IDs alone cannot distinguish the two CH340 adapters.
+ACTION=="remove", GOTO="cleanscout_end"
+SUBSYSTEM!="tty", GOTO="cleanscout_end"
+KERNEL!="ttyUSB[0-9]*", GOTO="cleanscout_end"
+ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="7523", ENV{ID_PATH}=="platform-fc840000.usb-usb-0:1:1.0", SYMLINK+="clbarm", ENV{ID_MM_DEVICE_IGNORE}="1"
+ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="7523", ENV{ID_PATH}=="platform-fc8c0000.usb-usb-0:1:1.0", SYMLINK+="clbbase", ENV{ID_MM_DEVICE_IGNORE}="1"
+KERNELS=="fc000000.usb", ENV{ID_VENDOR_ID}=="10c4", ENV{ID_MODEL_ID}=="ea60", ENV{ID_PATH}=="platform-xhci-hcd.*.auto-usb-0:1:1.0", SYMLINK+="clblidar", ENV{ID_MM_DEVICE_IGNORE}="1"
+LABEL="cleanscout_end"

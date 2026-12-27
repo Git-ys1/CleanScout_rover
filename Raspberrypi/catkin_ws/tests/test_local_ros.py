@@ -125,7 +125,9 @@ exec() { printf '%s\n' "$@"; }
         nav, mapping = [g.find('include') for g in groups]
         arguments = lambda node: {a.get('name'): a.get('value') for a in node.findall('arg')}
         self.assertEqual(nav.get('file'), '$(find clbrobot)/launch/nav/navigation_406_rf1_teb.launch')
-        self.assertEqual(arguments(nav)['cmd_vel_topic'], '/cmd_vel_nav')
+        self.assertEqual(arguments(nav)['cmd_vel_topic'], '$(arg cmd_in)')
+        self.assertEqual(root.find("arg[@name='cmd_in']").get('default'), '/cmd_vel_nav')
+        self.assertEqual(root.find("arg[@name='cmd_out']").get('default'), '/cmd_vel')
         self.assertEqual(arguments(nav)['odom_frame_id'], 'odom')
         self.assertEqual(arguments(nav)['odom_topic'], '/odom')
         self.assertEqual(mapping.get('file'), '$(find clbrobot)/launch/slam/slam_406_lsm.launch')
@@ -134,7 +136,7 @@ exec() { printf '%s\n' "$@"; }
         includes = root.findall('include')
         self.assertEqual(includes[0].get('file'), '$(find clbrobot)/launch/robot_state_publisher.launch')
         self.assertEqual(includes[1].get('file'), '$(find csrpi_base_bridge)/launch/cmd_vel_safety_gate.launch')
-        self.assertEqual(arguments(includes[1]), {'input_topic': '/cmd_vel_nav', 'output_topic': '/cmd_vel'})
+        self.assertEqual(arguments(includes[1]), {'input_topic': '$(arg cmd_in)', 'output_topic': '$(arg cmd_out)'})
         odom = root.find("node[@type='rf1_vel_to_odom.py']")
         params = {p.get('name'): p.get('value') for p in odom.findall('param')}
         self.assertEqual(params, {'k_m': '0.342587', 'odom_frame': 'odom', 'base_frame': 'base_link',

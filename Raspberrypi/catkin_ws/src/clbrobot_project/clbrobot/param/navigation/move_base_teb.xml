@@ -11,7 +11,7 @@
   <arg name="local_odom_frame" default="odom" />
   <arg name="odom_topic" default="/odom" />
 
-  <node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
+  <node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen" required="true">
     <!-- 先将共用 footprint、激光障碍源分别装入全局/局部代价地图命名空间。 -->
     <rosparam file="$(find clbrobot)/param/navigation/costmap_mecanum_params.yaml" command="load" ns="global_costmap" />
     <rosparam file="$(find clbrobot)/param/navigation/costmap_mecanum_params.yaml" command="load" ns="local_costmap" />
@@ -27,6 +27,11 @@
     <!-- 启动参数拥有最终优先级，使编码器 odom 和 LSM odom 能共用本文件。 -->
     <param name="local_costmap/global_frame" value="$(arg local_odom_frame)" />
     <param name="TebLocalPlannerROS/odom_topic" value="$(arg odom_topic)" />
+    <!-- Noetic 1.17.3: clearEndpoint(...,2) reads outside the potential grid
+         near the map border. Keep GlobalPlanner, use its integer-cell mode
+         and retain the lethal outline instead of clearing around a goal. -->
+    <param name="GlobalPlanner/old_navfn_behavior" value="true" />
+    <param name="GlobalPlanner/outline_map" value="true" />
 
     <!-- 正式控制链：move_base -> /cmd_vel_nav -> safety_gate -> /cmd_vel。 -->
     <remap from="cmd_vel" to="$(arg cmd_vel_topic)" />

@@ -19,7 +19,7 @@ class BlockingSerial:
         self.release_read = threading.Event()
         self.writes = []
 
-    def readline(self):
+    def readline(self, size=-1):
         self.read_started.set()
         self.release_read.wait(timeout=0.3)
         return b""
@@ -35,6 +35,25 @@ class BlockingSerial:
 
 
 class Rf1SerialBridgeLockTest(unittest.TestCase):
+    def test_targets_expire_independently_of_upstream_zero(self):
+        bridge = self.make_bridge(None)
+        bridge.default_targets = (0.,) * 4
+        bridge.target_timeout = 0.4
+        bridge.last_vel_time = bridge.last_pwm_time = 10.
+        bridge.target_sample = (10., (.1,) * 4)
+        self.assertEqual(bridge.current_targets(10.1), (.1,) * 4)
+        for now in (9., 10.41):
+            self.assertEqual(bridge.current_targets(now), bridge.default_targets)
+        bridge.last_pwm_time = 8.
+        self.assertEqual(bridge.current_targets(10.1), bridge.default_targets)
+
+    def test_unverified_stop_does_not_write_to_an_unknown_device(self):
+        serial = BlockingSerial()
+        bridge = self.make_bridge(serial)
+        bridge.verified = False
+        bridge.send_stop_burst()
+        self.assertFalse(serial.writes)
+
     def make_bridge(self, conn):
         bridge = MODULE.Rf1SerialBridge.__new__(MODULE.Rf1SerialBridge)
         bridge.serial_conn = conn

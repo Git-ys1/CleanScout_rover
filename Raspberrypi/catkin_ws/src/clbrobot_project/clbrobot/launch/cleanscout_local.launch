@@ -2,6 +2,9 @@
   <!-- Software-only entry. No sensor wait, hardware driver or automatic goal. -->
   <arg name="mode" default="nav" />
   <arg name="start_rviz" default="false" />
+  <arg name="map_file" default="$(find clbrobot)/maps/407-5.22-2120.yaml" />
+  <arg name="cmd_in" default="/cmd_vel_nav" />
+  <arg name="cmd_out" default="/cmd_vel" />
   <param name="use_sim_time" value="false" />
 
   <include file="$(find clbrobot)/launch/robot_state_publisher.launch" />
@@ -15,16 +18,16 @@
   </node>
   <!-- Keep all existing safety limits and timeouts unchanged. -->
   <include file="$(find csrpi_base_bridge)/launch/cmd_vel_safety_gate.launch">
-    <arg name="input_topic" value="/cmd_vel_nav" />
-    <arg name="output_topic" value="/cmd_vel" />
+    <arg name="input_topic" value="$(arg cmd_in)" />
+    <arg name="output_topic" value="$(arg cmd_out)" />
   </include>
 
   <group if="$(eval arg('mode') == 'nav')">
     <include file="$(find clbrobot)/launch/nav/navigation_406_rf1_teb.launch">
-      <arg name="map_file" value="$(find clbrobot)/maps/407-5.22-2120.yaml" />
+      <arg name="map_file" value="$(arg map_file)" />
       <arg name="odom_frame_id" value="odom" />
       <arg name="odom_topic" value="/odom" />
-      <arg name="cmd_vel_topic" value="/cmd_vel_nav" />
+      <arg name="cmd_vel_topic" value="$(arg cmd_in)" />
     </include>
   </group>
   <group if="$(eval arg('mode') == 'mapping')">

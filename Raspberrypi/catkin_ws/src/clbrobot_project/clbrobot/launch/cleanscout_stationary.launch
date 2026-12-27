@@ -1,0 +1,24 @@
+<launch>
+  <!-- No move_base, gate, arm driver, cloud relay or wheel command bridge. -->
+  <arg name="start_rviz" default="false"/>
+  <arg name="lidar" default="true"/>
+  <param name="use_sim_time" value="false"/>
+  <include file="$(find clbrobot)/launch/robot_state_publisher.launch"/>
+  <node pkg="csrpi_base_bridge" type="rf1_rx_only.py" name="rf1_rx_only" required="true" output="screen"/>
+  <node pkg="csrpi_base_bridge" type="rf1_vel_to_odom.py" name="rf1_vel_to_odom" required="true" output="screen">
+    <param name="publish_tf" value="true"/>
+    <param name="k_m" value="0.342587"/>
+  </node>
+  <include if="$(arg lidar)" file="$(find clbrobot)/launch/lidar/rplidar.launch">
+    <arg name="publish_static_tf" value="false"/>
+    <arg name="required" value="true"/>
+  </include>
+  <node if="$(arg lidar)" pkg="map_server" type="map_server" name="map_server" required="true"
+        args="$(find clbrobot)/maps/407-5.22-2120.yaml"/>
+  <include if="$(arg lidar)" file="$(find clbrobot)/launch/amcl.launch"/>
+  <node if="$(arg start_rviz)" pkg="rviz" type="rviz" name="rviz"
+        args="-d $(find clbrobot)/launch/stationary.rviz" output="screen" required="true">
+    <env name="LD_PRELOAD" value="$(optenv CLB_RVIZ_PRELOAD)"/>
+    <env name="DISABLE_ROS1_EOL_WARNINGS" value="1"/>
+  </node>
+</launch>

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import os
 import json
 import math
 import ssl
@@ -25,6 +26,10 @@ class EdgeRelay:
         self.primary_failures_before_fallback = int(rospy.get_param("~primary_failures_before_fallback", 3))
         self.device_id = rospy.get_param("~device_id", "csrpi-001")
         self.device_token = rospy.get_param("~device_token", "")
+        if rospy.get_param("~token_from_env", False):
+            self.device_token = os.environ.get("EDGE_DEVICE_TOKEN", "")
+            if not self.device_token or self.fallback_url or not self.url.startswith("wss://"):
+                raise ValueError("Edge requires a local token, WSS and no fallback")
         self.heartbeat_ms = int(rospy.get_param("~heartbeat_ms", 5000))
         self.odom_hz = float(rospy.get_param("~odom_hz", 5.0))
         self.scan_hz = float(rospy.get_param("~scan_hz", 1.0))
@@ -92,19 +97,21 @@ class EdgeRelay:
         else:
             rospy.loginfo("edge relay cmd_vel publishing is disabled")
 
-        self.fans_enable_pub = rospy.Publisher(self.fans_enable_topic, Bool, queue_size=10)
-        self.fan_a_pwm_pub = rospy.Publisher(self.fan_a_pwm_topic, Float32, queue_size=10)
-        self.fan_b_pwm_pub = rospy.Publisher(self.fan_b_pwm_topic, Float32, queue_size=10)
+        if self.allow_fan_control:
+            self.fans_enable_pub = rospy.Publisher(self.fans_enable_topic, Bool, queue_size=10)
+            self.fan_a_pwm_pub = rospy.Publisher(self.fan_a_pwm_topic, Float32, queue_size=10)
+            self.fan_b_pwm_pub = rospy.Publisher(self.fan_b_pwm_topic, Float32, queue_size=10)
 
         rospy.Subscriber(self.odom_topic, Odometry, self.odom_callback, queue_size=20)
         rospy.Subscriber(self.scan_topic, LaserScan, self.scan_callback, queue_size=5)
-        rospy.Subscriber(self.fans_enable_topic, Bool, self.fans_enable_callback, queue_size=10)
-        rospy.Subscriber(self.fan_a_pwm_topic, Float32, self.fan_a_pwm_callback, queue_size=10)
-        rospy.Subscriber(self.fan_b_pwm_topic, Float32, self.fan_b_pwm_callback, queue_size=10)
-        rospy.Subscriber(self.fan_a_rpm_topic, Float32, self.fan_a_rpm_callback, queue_size=10)
-        rospy.Subscriber(self.fan_b_rpm_topic, Float32, self.fan_b_rpm_callback, queue_size=10)
-        rospy.Subscriber(self.fan_lid_state_topic, Bool, self.fan_lid_state_callback, queue_size=10)
-        rospy.Subscriber(self.fans_state_summary_topic, String, self.fan_summary_callback, queue_size=10)
+        if self.allow_fan_control:
+            rospy.Subscriber(self.fans_enable_topic, Bool, self.fans_enable_callback, queue_size=10)
+            rospy.Subscriber(self.fan_a_pwm_topic, Float32, self.fan_a_pwm_callback, queue_size=10)
+            rospy.Subscriber(self.fan_b_pwm_topic, Float32, self.fan_b_pwm_callback, queue_size=10)
+            rospy.Subscriber(self.fan_a_rpm_topic, Float32, self.fan_a_rpm_callback, queue_size=10)
+            rospy.Subscriber(self.fan_b_rpm_topic, Float32, self.fan_b_rpm_callback, queue_size=10)
+            rospy.Subscriber(self.fan_lid_state_topic, Bool, self.fan_lid_state_callback, queue_size=10)
+            rospy.Subscriber(self.fans_state_summary_topic, String, self.fan_summary_callback, queue_size=10)
 
     def clamp(self, value, lower, upper):
         if value < lower:
@@ -239,7 +246,7 @@ class EdgeRelay:
             "deviceId": self.device_id,
             "odom": self.odom_payload(),
             "scanSummary": self.scan_summary_payload(),
-            "fans": self.fan_payload(),
+            **({"fans": self.fan_payload()} if self.allow_fan_control else {}),
             "ts": self.now_ms(),
         }
 
@@ -281,23 +288,30 @@ class EdgeRelay:
         try:
             payload = json.loads(text)
         except ValueError:
-            rospy.logwarn("edge relay received invalid json: %s", text)
+            rospy.logwarn("edge relay received invalid json")
             return
 
+        if not isinstance(payload, dict):
+            return
         op = payload.get("op")
         if op == "hello_ack":
-            accepted = bool(payload.get("accepted", False))
+            accepted = payload.get("accepted") is True
             self.hello_acked = accepted
             rospy.loginfo("edge relay hello_ack accepted=%s deviceId=%s", accepted, payload.get("deviceId"))
+        elif not self.hello_acked:
+            return
         elif op == "manual_control":
             if not self.allow_manual_control:
                 return
             if not self.publish_cmd_vel or self.cmd_pub is None:
                 rospy.logwarn_throttle(2.0, "edge relay ignored manual_control because cmd_vel publishing is disabled")
                 return
-            vx = self.clamp(float(payload.get("vx", 0.0)), -self.max_vx, self.max_vx)
-            vy = self.clamp(float(payload.get("vy", 0.0)), -self.max_vy, self.max_vy)
-            wz = self.clamp(float(payload.get("wz", 0.0)), -self.max_wz, self.max_wz)
+            values = [float(payload.get(key, 0.0)) for key in ("vx", "vy", "wz")]
+            if not all(map(math.isfinite, values)):
+                raise ValueError("nonfinite motion request")
+            vx = self.clamp(values[0], -self.max_vx, self.max_vx)
+            vy = self.clamp(values[1], -self.max_vy, self.max_vy)
+            wz = self.clamp(values[2], -self.max_wz, self.max_wz)
             if self.toggle_motion_enabled:
                 self.handle_toggle_motion(vx, vy, wz)
             else:
@@ -314,7 +328,7 @@ class EdgeRelay:
             if not self.publish_cmd_vel or self.cmd_pub is None:
                 return
             self.stop_requested = True
-            self.stop_publish_pending = True
+            self.stop_publish_pending = False
             self.cmd_hold_until = 0.0
             self.cmd_message = Twist()
             self.toggle_motion_active = False
@@ -334,7 +348,7 @@ class EdgeRelay:
     def safe_hold_ms(self, payload):
         try:
             hold_ms = int(payload.get("holdMs", self.default_hold_ms))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             hold_ms = self.default_hold_ms
         return max(0, min(hold_ms, self.max_hold_ms))
 
@@ -383,6 +397,11 @@ class EdgeRelay:
                 return
 
     def close_ws(self):
+        self.cmd_hold_until = 0.0
+        self.toggle_motion_active = False
+        self.cmd_message = Twist()
+        self.stop_requested = True
+        self.stop_publish_pending = False
         self.connected = False
         self.hello_acked = False
         self.stop_event.set()
@@ -428,6 +447,8 @@ class EdgeRelay:
         if not self.publish_cmd_vel or self.cmd_pub is None:
             return
 
+        if not self.hello_acked:
+            return
         now = time.time()
         if not self.stop_requested and (self.toggle_motion_active or now < self.cmd_hold_until):
             self.cmd_pub.publish(self.cmd_message)

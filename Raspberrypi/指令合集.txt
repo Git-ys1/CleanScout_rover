@@ -1,5 +1,20 @@
 CleanScout 常用指令合集
 
+C-6.0.2 先用下面这一段。香橙派 NoMachine 桌面开终端，二选一，Ctrl+C 停止：
+cd ~/cleanscout_rover
+START_RVIZ=1 bash run_rover.sh nav
+START_RVIZ=1 bash run_rover.sh mapping
+
+仅真实雷达、只读底盘反馈和软件预览，不会驱动车轮。无桌面时去掉 START_RVIZ=1。
+第二终端：cd ~/cleanscout_rover 并执行 source ./use_cleanscout_local.sh
+导航验收：timeout 30 python3 tests/check_stationary.py --rover nav --rviz
+建图验收：timeout 30 python3 tests/check_stationary.py --rover mapping --rviz
+建图保存：bash save_map.sh room1
+回载地图：先退出建图，再执行 MAP_FILE=room1.yaml START_RVIZ=1 bash run_rover.sh nav
+详细说明见 catkin_ws/C-6.0.2.md。无桌面验收时去掉 --rviz。
+
+------------ 以下为历史分布式流程，不适用于 C-6.0.2 当前接线 ------------
+
 说明：
 - 现在电脑终端打开后会自动加载 `use_cleanscout_pc.sh`。
 - 现在电脑终端打开后会自动进入工作区：`/home/yusu/Work/CleanScout_rover/Raspberrypi/catkin_ws`

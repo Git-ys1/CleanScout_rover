@@ -9,6 +9,7 @@
 
   <!-- 发布静态地图 /map 和 /map_metadata。 -->
   <node pkg="map_server"
+        required="true"
         name="map_server"
         type="map_server"
         args="$(arg map_file)"

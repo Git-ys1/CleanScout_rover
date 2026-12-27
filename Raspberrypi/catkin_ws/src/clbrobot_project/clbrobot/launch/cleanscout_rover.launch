@@ -1,0 +1,49 @@
+<launch>
+  <!-- One sensor, odometry and TF authority per frame. Default: RX only. -->
+  <arg name="mode"/>
+  <arg name="start_rviz" default="false"/>
+  <arg name="drive" default="false"/>
+  <arg name="edge" default="off"/>
+  <arg name="map_file" default="$(find clbrobot)/maps/407-5.22-2120.yaml"/>
+  <arg name="prefix" value="$(eval '' if arg('drive') else '/preview')"/>
+
+  <include file="$(find clbrobot)/launch/lidar/rplidar.launch">
+    <arg name="publish_static_tf" value="false"/>
+    <arg name="required" value="true"/>
+  </include>
+  <node unless="$(arg drive)" pkg="csrpi_base_bridge" type="rf1_rx_only.py"
+        name="rf1_rx_only" output="screen" required="true"/>
+  <include file="$(find clbrobot)/launch/cleanscout_local.launch">
+    <arg name="mode" value="$(arg mode)"/>
+    <arg name="map_file" value="$(arg map_file)"/>
+    <arg name="cmd_in" value="$(arg prefix)/cmd_vel_nav"/>
+    <arg name="cmd_out" value="$(arg prefix)/cmd_vel"/>
+  </include>
+  <group>
+    <remap from="/cmd_vel" to="$(arg prefix)/cmd_vel"/>
+    <remap from="/rf1/wheel_target_ms" to="$(arg prefix)/rf1/wheel_target_ms"/>
+    <include file="$(find clbrobot)/launch/bringup_rf1_min.launch">
+      <arg name="serial_bridge" value="$(arg drive)"/>
+    </include>
+  </group>
+  <!-- Edge can command only in mapping mode, never competing with move_base. -->
+  <group unless="$(eval arg('edge') == 'off')">
+    <arg name="manual" value="$(eval arg('edge') == 'manual' and arg('mode') == 'mapping')"/>
+    <include file="$(find csrpi_edge_relay)/launch/edge_relay.launch">
+      <arg name="enabled" value="true"/>
+      <arg name="fallback_url" value=""/>
+      <arg name="token_from_env" value="true"/>
+      <arg name="allow_fan_control" value="false"/>
+      <arg name="allow_manual_control" value="$(arg manual)"/>
+      <arg name="publish_cmd_vel" value="$(arg manual)"/>
+      <arg name="toggle_motion_enabled" value="false"/>
+      <arg name="cmd_vel_topic" value="$(arg prefix)/cmd_vel_nav"/>
+      <arg name="odom_topic" value="/odom"/>
+    </include>
+  </group>
+  <node if="$(arg start_rviz)" pkg="rviz" type="rviz" name="rviz" required="true"
+        args="-d $(find clbrobot)/launch/rover.rviz" output="screen">
+    <env name="LD_PRELOAD" value="$(optenv CLB_RVIZ_PRELOAD)"/>
+    <env name="DISABLE_ROS1_EOL_WARNINGS" value="1"/>
+  </node>
+</launch>

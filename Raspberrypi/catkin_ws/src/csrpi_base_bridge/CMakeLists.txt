@@ -22,6 +22,7 @@ catkin_install_python(PROGRAMS
   scripts/cmdvel_to_wheels.py
   scripts/enc_to_raw_vel.py
   scripts/rf1_serial_bridge.py
+  scripts/rf1_rx_only.py
   scripts/cmdvel_to_rf1.py
   scripts/cmd_vel_safety_gate.py
   scripts/rf1_vel_to_odom.py

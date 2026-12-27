@@ -16,6 +16,12 @@ SPEC.loader.exec_module(MODULE)
 
 
 class CmdVelSafetyGateLimitTest(unittest.TestCase):
+    def test_invalid_axis_stops_all_axes(self):
+        for bad in (float("nan"), float("inf"), -float("inf")):
+            source = Twist()
+            source.linear.x, source.linear.y = 0.15, bad
+            self.assertEqual(self.make_gate().apply_limits(source), Twist())
+
     def make_gate(
         self,
         min_vx=0.0,

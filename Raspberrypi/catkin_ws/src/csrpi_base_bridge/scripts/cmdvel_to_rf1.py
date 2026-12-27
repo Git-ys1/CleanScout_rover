@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import rospy
 from geometry_msgs.msg import Twist
 from std_msgs.msg import Float32MultiArray, String
@@ -42,7 +43,10 @@ class CmdvelToRf1:
             return 0.0, 0.0, 0.0
 
         age = (rospy.Time.now() - self.last_cmd_time).to_sec()
-        if age > self.cmd_vel_timeout:
+        if not 0 <= age <= self.cmd_vel_timeout:
+            return 0.0, 0.0, 0.0
+        if not all(math.isfinite(v) for v in (
+                self.last_cmd.linear.x, self.last_cmd.linear.y, self.last_cmd.angular.z)):
             return 0.0, 0.0, 0.0
 
         vx = self.clamp(self.last_cmd.linear.x, -self.max_vx, self.max_vx)

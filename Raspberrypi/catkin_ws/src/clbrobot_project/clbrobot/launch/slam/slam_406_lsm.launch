@@ -10,7 +10,7 @@
     <arg name="base_frame" value="$(arg base_frame)" />
   </include>
 
-  <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping_lsm" output="screen">
+  <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping_lsm" output="screen" required="true">
     <remap from="scan" to="$(arg scan_topic)" />
     <param name="base_frame" value="$(arg base_frame)" />
     <param name="odom_frame" value="$(arg odom_frame)" />

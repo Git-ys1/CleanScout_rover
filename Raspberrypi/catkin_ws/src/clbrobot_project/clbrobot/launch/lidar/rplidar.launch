@@ -1,6 +1,7 @@
 <launch>
   <arg name="publish_static_tf" default="false" />
-  <node name="rplidarNode"          pkg="rplidar_ros"  type="rplidarNode" output="screen">
+  <arg name="required" default="false" />
+  <node name="rplidarNode" pkg="rplidar_ros" type="rplidarNode" output="screen" required="$(arg required)">
   <param name="serial_port"         type="string" value="/dev/clblidar"/>
   <param name="serial_baudrate"     type="int"    value="256000"/><!--A3 -->
   <param name="frame_id"            type="string" value="laser"/>

@@ -1,10 +1,11 @@
 <launch>
   <!-- RF1 最小底盘链参数入口。这里的速度上限与几何参数会直接影响实车。 -->
 
-  <!-- 串口首选稳定 by-id 名称，找不到时回退到 /dev/ttyUSB1。 -->
-  <arg name="rf1_port" default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0" />
-  <arg name="rf1_fallback_port" default="/dev/ttyUSB1" />
+  <!-- 双 CH340 不能用共享 by-id 或按枚举顺序回退。 -->
+  <arg name="rf1_port" default="/dev/clbbase" />
+  <arg name="rf1_fallback_port" default="" />
   <arg name="rf1_baud" default="115200" />
+  <arg name="serial_bridge" default="true" />
 
   <!-- 下发频率 Hz 与 cmd_vel 失联停车时间 s。 -->
   <arg name="send_rate_hz" default="50.0" />
@@ -28,7 +29,7 @@
   <arg name="min_abs_wz_cmd" default="0.12" />
 
   <!-- 将 geometry_msgs/Twist 转换为 RF1 四轮目标速度。 -->
-  <node pkg="csrpi_base_bridge" type="cmdvel_to_rf1.py" name="cmdvel_to_rf1" output="screen">
+  <node pkg="csrpi_base_bridge" type="cmdvel_to_rf1.py" name="cmdvel_to_rf1" output="screen" required="true">
     <!-- 实测机械轴距/轮距记录；实际 yaw 换算以 k_m 为准。 -->
     <param name="wb_m" value="0.1905" />
     <param name="tw_m" value="0.1800" />
@@ -45,7 +46,7 @@
   </node>
 
   <!-- RF1 USB 串口收发、重连与启动排空。 -->
-  <node pkg="csrpi_base_bridge" type="rf1_serial_bridge.py" name="rf1_serial_bridge" output="screen">
+  <node if="$(arg serial_bridge)" pkg="csrpi_base_bridge" type="rf1_serial_bridge.py" name="rf1_serial_bridge" output="screen" required="true">
     <param name="port" value="$(arg rf1_port)" />
     <param name="fallback_port" value="$(arg rf1_fallback_port)" />
     <param name="baudrate" value="$(arg rf1_baud)" />

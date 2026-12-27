@@ -1,0 +1,51 @@
+Panels:
+  - Class: rviz/Displays
+    Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: map
+    Background Color: 28; 36; 48
+    Frame Rate: 15
+  Displays:
+    - Class: rviz/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 0.5
+      Plane Cell Count: 24
+    - Class: rviz/Map
+      Name: Map (check localization)
+      Enabled: true
+      Topic: /map
+      Alpha: 0.75
+    - Class: rviz/RobotModel
+      Name: Robot
+      Enabled: true
+      Robot Description: robot_description
+    - Class: rviz/TF
+      Name: TF
+      Enabled: true
+      Marker Scale: 0.35
+      Show Names: false
+    - Class: rviz/LaserScan
+      Name: Live scan
+      Enabled: true
+      Topic: /scan
+      Style: Squares
+      Size (m): 0.035
+      Color Transformer: FlatColor
+      Color: 76; 255; 170
+  Tools:
+    - Class: rviz/MoveCamera
+    - Class: rviz/Select
+    - Class: rviz/SetInitialPose
+      Topic: /initialpose
+  Views:
+    Current:
+      Class: rviz/TopDownOrtho
+      Scale: 42
+      X: 0
+      Y: 0
+      Angle: 0
+Window Geometry:
+  Width: 1050
+  Height: 740

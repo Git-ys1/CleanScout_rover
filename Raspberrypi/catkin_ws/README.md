@@ -1,5 +1,14 @@
 # CleanScout catkin_ws
 
+香橙派单机启动和验收先读 [C-6.0.2](C-6.0.2.md)。下方分布式流程为历史记录，不可用旧 full 脚本做静态验收。
+
+| 入口 | 运行端与用途 | 实车边界 |
+| --- | --- | --- |
+| `bash run_rover.sh nav`、`bash run_rover.sh mapping` | 香橙派真实传感器 + 单机导航预览或建图 | 雷达旋转，底盘只读；预览话题不接执行端 |
+| `bash run_stationary.sh full`、`odom-only` | 香橙派传感器与定位排查 | 无控制节点；后者不启动雷达 |
+| `bash run_local_ros.sh nav`、`mapping` | C-6.0.1 纯软件检查 | 不开串口，不与其他会话混跑 |
+| `bash save_map.sh 名称` | 香橙派建图会话的第二终端 | 写入新地图，不覆盖已有文件 |
+
 这是 CleanScout 的 ROS Noetic catkin 工作空间。顶层 shell 文件保留在工作空间根目录，
 因为现有树莓派部署使用固定绝对路径，且部分脚本会互相调用。
 
@@ -14,7 +23,7 @@
 | `*.sh` | 环境、启动、诊断和维护入口 | 是 |
 | [`NETWORK.md`](NETWORK.md) | 随身 Wi-Fi 固定拓扑与手机热点回退规则 | 是 |
 
-## 当前推荐流程
+## 历史分布式流程（仅供回溯）
 
 | 步骤 | 树莓派 | PC |
 | --- | --- | --- |

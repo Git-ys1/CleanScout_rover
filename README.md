@@ -1,12 +1,12 @@
-# CleanScout_rover · C-6.0.0
+# CleanScout_rover · C-6.0.2
 
-实验室清扫巡检机器人。C-6.0.0 完成仓库重构与队友业务源码合入，未部署到设备。下一条任务线为 [C-6.0.X：把树莓派 ROS Noetic 工作区迁到香橙派](docs/06_版本记录/C-6.0.0_合并记录.md#c-60x-迁移顺序)。保留 catkin，不迁 ROS2。
+实验室清扫巡检机器人。[C-6.0.2 香橙派单机 Noetic](Raspberrypi/catkin_ws/C-6.0.2.md) 已接入 A3 和 RF1，支持原地建图、地图回载及导航规划预览。无需树莓派、Ubuntu PC 或云端令牌。默认只读底盘，尚未验收实车行驶。
 
 ## 开发入口
 
 | 位置 | 维护范围 | 首先阅读 |
 | --- | --- | --- |
-| [Raspberrypi](Raspberrypi/) | 树莓派 ROS Noetic、底盘与雷达、清扫、PC 建图导航 | [运行分工与命令](Raspberrypi/README.md) |
+| [Raspberrypi](Raspberrypi/) | 香橙派单机 ROS Noetic 工作区源码，保留原目录名 | [启动与验收](Raspberrypi/catkin_ws/C-6.0.2.md) |
 | [OrangePi](OrangePi/) | RK3588、RKNN YOLO11、D435、机械臂 | [现场交接](docs/04_部署与操作/OrangePi_RK3588_机械臂视觉抓取交接书.md) · [动态抓取](OrangePi/rk3588_ai/arm_grasp_pipeline/README.md) |
 | [firmware](firmware/) | STM32F103RCT6，USART2 接底盘主机，USART3 接香橙派，UART5 接舵机 | [合并固件](firmware/cleanscout_combined_controller/README.md) · [协议](docs/03_通信协议/DUAL_UART_PROTOCOL.md) |
 | [vue3](vue3/) | uni-app、Express、Prisma、部署与管理平台 | [开发说明](vue3/README.md) |

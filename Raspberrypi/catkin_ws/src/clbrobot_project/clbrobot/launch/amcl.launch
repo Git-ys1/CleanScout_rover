@@ -13,7 +13,7 @@
   -->
   <arg name="odom_frame_id" default="odom" />
 
-  <node pkg="amcl" type="amcl" name="amcl" output="screen">
+  <node pkg="amcl" type="amcl" name="amcl" output="screen" required="true">
     <!-- TF 坐标系。odom_frame_id 由导航入口传入，必须与实际里程计链一致。 -->
     <param name="odom_frame_id" value="$(arg odom_frame_id)" />
     <param name="global_frame_id" value="map" />

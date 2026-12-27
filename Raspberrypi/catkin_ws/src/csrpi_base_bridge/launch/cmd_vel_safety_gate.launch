@@ -23,7 +23,7 @@
   <arg name="max_vy" default="0.15" />
   <arg name="max_wz" default="0.5" />
 
-  <node pkg="csrpi_base_bridge" type="cmd_vel_safety_gate.py" name="cmd_vel_safety_gate" output="screen">
+  <node pkg="csrpi_base_bridge" type="cmd_vel_safety_gate.py" name="cmd_vel_safety_gate" output="screen" required="true">
     <param name="input_topic" value="$(arg input_topic)" />
     <param name="output_topic" value="$(arg output_topic)" />
     <param name="timeout" value="$(arg timeout)" />

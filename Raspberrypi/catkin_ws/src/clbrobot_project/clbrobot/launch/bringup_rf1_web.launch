@@ -1,11 +1,11 @@
 <launch>
-  <arg name="rf1_port" default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0" />
-  <arg name="rf1_fallback_port" default="/dev/ttyUSB0" />
+  <arg name="rf1_port" default="/dev/clbbase" />
+  <arg name="rf1_fallback_port" default="" />
   <arg name="rf1_baud" default="115200" />
   <arg name="send_rate_hz" default="50.0" />
   <arg name="cmd_vel_timeout" default="0.4" />
   <arg name="rosbridge_port" default="9090" />
-  <arg name="lidar_port" default="/dev/ttyUSB0" />
+  <arg name="lidar_port" default="/dev/clblidar" />
   <arg name="lidar_baud" default="256000" />
   <arg name="edge_relay_enabled" default="false" />
   <arg name="edge_relay_url" default="ws://10.22.7.190:3000/edge/ros" />

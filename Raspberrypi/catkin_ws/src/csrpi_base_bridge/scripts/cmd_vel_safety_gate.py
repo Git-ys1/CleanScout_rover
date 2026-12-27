@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import math
 import rospy
 from geometry_msgs.msg import Twist
 
@@ -42,6 +43,8 @@ class CmdVelSafetyGate:
 
     def apply_limits(self, source):
         cmd = Twist()
+        if not all(math.isfinite(v) for v in (source.linear.x, source.linear.y, source.angular.z)):
+            return cmd
         cmd.linear.x = self.clamp_range(
             source.linear.x, self.min_vx, self.max_vx
         )
@@ -58,7 +61,7 @@ class CmdVelSafetyGate:
             return self.zero_twist()
 
         age = (rospy.Time.now() - self.last_cmd_time).to_sec()
-        if age > self.timeout:
+        if not 0 <= age <= self.timeout:
             return self.zero_twist()
 
         return self.apply_limits(self.last_cmd)

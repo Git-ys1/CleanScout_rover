@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import math
 import threading
 import time
 
@@ -12,25 +13,28 @@ class Rf1SerialBridge:
     def __init__(self):
         self.port = rospy.get_param(
             "~port",
-            "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0",
+            "/dev/clbbase",
         )
-        self.fallback_port = rospy.get_param("~fallback_port", "/dev/ttyUSB0")
+        self.fallback_port = rospy.get_param("~fallback_port", "")
         self.baudrate = int(rospy.get_param("~baudrate", 115200))
         self.timeout = float(rospy.get_param("~timeout", 0.2))
         self.send_rate_hz = float(rospy.get_param("~send_rate_hz", 50.0))
         self.reconnect_delay = float(rospy.get_param("~reconnect_delay", 1.0))
         self.drain_seconds = float(rospy.get_param("~drain_seconds", 0.6))
         self.stop_burst_count = int(rospy.get_param("~stop_burst_count", 3))
-        self.default_targets = self.normalize_targets(
-            rospy.get_param("~default_targets", [0.0, 0.0, 0.0, 0.0])
-        )
+        self.default_targets = (0.0,) * 4
+        self.target_timeout = 0.4
+        self.last_vel_time = None
+        self.last_pwm_time = None
+        self.target_sample = None
+        self.verified = False
+        self.link_lost = threading.Event()
 
         self.serial_conn = None
         self.connection_lock = threading.Lock()
         self.serial_read_lock = threading.Lock()
         self.serial_write_lock = threading.Lock()
         self.ready_seen = False
-        self.last_targets = self.default_targets
         self.last_rx_time = 0.0
 
         self.ready_pub = rospy.Publisher("/rf1/ready", Bool, queue_size=10, latch=True)
@@ -47,7 +51,7 @@ class Rf1SerialBridge:
             "/rf1/wheel_target_ms",
             Float32MultiArray,
             self.targets_callback,
-            queue_size=20,
+            queue_size=1,
         )
 
         self.publish_ready(False)
@@ -58,10 +62,22 @@ class Rf1SerialBridge:
         return tuple(float(value) for value in values)
 
     def targets_callback(self, msg):
-        if len(msg.data) != 4:
-            rospy.logwarn("ignoring rf1 wheel target with %d entries", len(msg.data))
+        if len(msg.data) != 4 or not all(math.isfinite(v) and abs(v) <= 0.300001 for v in msg.data):
+            self.target_sample = None
+            rospy.logwarn_throttle(1.0, "invalid wheel targets; stopped")
             return
-        self.last_targets = self.normalize_targets(msg.data)
+        self.target_sample = (time.monotonic(), self.normalize_targets(msg.data))
+
+    def fresh_feedback(self, now):
+        return all(t is not None and 0 <= now - t <= 0.5
+                   for t in (self.last_vel_time, self.last_pwm_time))
+
+    def current_targets(self, now):
+        sample = self.target_sample
+        if (sample is None or not self.fresh_feedback(now)
+                or not 0 <= now - sample[0] <= self.target_timeout):
+            return self.default_targets
+        return sample[1]
 
     def publish_ready(self, ready):
         self.ready_pub.publish(Bool(data=ready))
@@ -82,7 +98,8 @@ class Rf1SerialBridge:
         for port in self.candidate_ports():
             try:
                 self.publish_status(f"connecting RF1 serial {port} @ {self.baudrate}")
-                conn = serial.Serial(port, self.baudrate, timeout=self.timeout)
+                conn = serial.Serial(port, self.baudrate, timeout=self.timeout,
+                                     write_timeout=0.2, exclusive=True)
                 conn.reset_input_buffer()
                 conn.reset_output_buffer()
                 self.port = port
@@ -104,6 +121,10 @@ class Rf1SerialBridge:
                 return
             conn = self.serial_conn
             self.serial_conn = None
+            if self.verified:
+                self.link_lost.set()
+            self.verified = False
+            self.last_vel_time = self.last_pwm_time = self.target_sample = None
 
         if conn is not None:
             with self.serial_write_lock:
@@ -115,14 +136,24 @@ class Rf1SerialBridge:
         self.publish_ready(False)
 
     def drain_after_open(self):
-        deadline = time.time() + self.drain_seconds
-        while not rospy.is_shutdown() and time.time() < deadline:
-            line = self.read_line_once()
-            if line is None:
-                continue
+        start = time.monotonic()
+        while not rospy.is_shutdown() and time.monotonic() - start < self.drain_seconds + 2.0:
+            if self.current_connection() is None:
+                break
+            now = time.monotonic()
+            if now - start >= self.drain_seconds and self.fresh_feedback(now):
+                self.target_sample = None
+                self.verified = True
+                self.publish_ready(True)
+                return
+            # The reader thread is the only caller of readline.
+            time.sleep(0.02)
+        raise serial.SerialException("RF1 identity not verified; no TX")
 
     def ensure_connection(self):
         while not rospy.is_shutdown():
+            if self.link_lost.is_set():
+                raise RuntimeError("RF1 disconnected after verification; manual restart required")
             if self.current_connection() is not None:
                 return True
             try:
@@ -134,9 +165,9 @@ class Rf1SerialBridge:
                 self.publish_status("RF1 serial connected")
                 return True
             except (OSError, serial.SerialException) as exc:
-                self.publish_status(f"RF1 serial reconnect pending: {exc}")
+                self.publish_status(f"RF1 serial unavailable: {exc}")
                 self.close_serial()
-            rospy.sleep(self.reconnect_delay)
+                raise
         return False
 
     def parse_float_fields(self, fields):
@@ -151,7 +182,7 @@ class Rf1SerialBridge:
         try:
             for field in fields:
                 values.append(int(round(float(field))))
-        except ValueError:
+        except (ValueError, OverflowError):
             rospy.logwarn("unable to parse int serial line: %s", ",".join(fields))
             return None
         return values
@@ -162,11 +193,10 @@ class Rf1SerialBridge:
 
         if line == "CSR_RF1_READY":
             self.ready_seen = True
-            self.publish_ready(True)
+            self.publish_ready(self.verified)
             return
 
         if line.startswith("ACK:"):
-            self.publish_ready(True)
             self.ack_pub.publish(String(data=line))
             return
 
@@ -181,21 +211,19 @@ class Rf1SerialBridge:
 
         if tag == "VEL":
             numeric = self.parse_float_fields(fields)
-            if numeric is not None:
-                self.publish_ready(True)
+            if numeric is not None and len(numeric) == 8 and all(math.isfinite(v) and abs(v) <= 1000 for v in numeric):
+                self.last_vel_time = time.monotonic()
                 self.vel_pub.publish(Float32MultiArray(data=numeric))
         elif tag == "PWM":
             numeric = self.parse_int_fields(fields)
-            if numeric is not None:
-                self.publish_ready(True)
+            if numeric is not None and len(numeric) == 4 and all(abs(v) <= 1000 for v in numeric):
+                self.last_pwm_time = time.monotonic()
                 self.pwm_pub.publish(Int16MultiArray(data=numeric))
         elif tag == "ENC":
             numeric = self.parse_int_fields(fields)
             if numeric is not None:
-                self.publish_ready(True)
                 self.enc_pub.publish(Int32MultiArray(data=numeric))
         elif tag == "DBG":
-            self.publish_ready(True)
             self.dbg_pub.publish(String(data=line))
 
     def read_line_once(self):
@@ -205,8 +233,8 @@ class Rf1SerialBridge:
             if conn is None:
                 return None
             try:
-                raw = conn.readline()
-            except serial.SerialException as exc:
+                raw = conn.readline(512)
+            except (OSError, serial.SerialException) as exc:
                 read_error = exc
                 raw = None
 
@@ -215,7 +243,7 @@ class Rf1SerialBridge:
             self.close_serial(expected_conn=conn)
             return None
 
-        if not raw:
+        if not raw or not raw.endswith(b"\n") or self.current_connection() is not conn:
             return None
 
         line = raw.decode("utf-8", errors="replace").strip()
@@ -233,10 +261,9 @@ class Rf1SerialBridge:
             if conn is None:
                 raise serial.SerialException("RF1 serial not connected")
             conn.write(frame.encode("utf-8"))
-            conn.flush()
 
     def send_stop_burst(self):
-        if self.current_connection() is None:
+        if not self.verified or self.current_connection() is None:
             return
         for _ in range(max(1, self.stop_burst_count)):
             try:
@@ -253,7 +280,12 @@ class Rf1SerialBridge:
                 rate.sleep()
                 continue
 
-            frame = self.format_targets_frame(self.last_targets)
+            now = time.monotonic()
+            if not self.verified or not self.fresh_feedback(now):
+                self.send_stop_burst()
+                self.close_serial()
+                raise RuntimeError("lost RF1 telemetry; manual restart required")
+            frame = self.format_targets_frame(self.current_targets(now))
             try:
                 self.send_frame(frame)
             except (AttributeError, serial.SerialException) as exc:

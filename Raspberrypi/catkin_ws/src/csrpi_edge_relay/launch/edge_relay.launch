@@ -5,6 +5,7 @@
   <arg name="primary_failures_before_fallback" default="3" />
   <arg name="device_id" default="csrpi-001" />
   <arg name="device_token" default="" />
+  <arg name="token_from_env" default="false" />
   <arg name="heartbeat_ms" default="5000" />
   <arg name="odom_hz" default="5" />
   <arg name="scan_hz" default="1" />
@@ -25,6 +26,7 @@
     <param name="primary_failures_before_fallback" value="$(arg primary_failures_before_fallback)" />
     <param name="device_id" value="$(arg device_id)" />
     <param name="device_token" value="$(arg device_token)" />
+    <param name="token_from_env" value="$(arg token_from_env)" />
     <param name="heartbeat_ms" value="$(arg heartbeat_ms)" />
     <param name="odom_hz" value="$(arg odom_hz)" />
     <param name="scan_hz" value="$(arg scan_hz)" />
