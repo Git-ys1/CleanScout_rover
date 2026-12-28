@@ -1,6 +1,18 @@
 # CleanScout catkin_ws
 
-香橙派单机启动和验收先读 [C-6.0.2](C-6.0.2.md)。下方分布式流程为历史记录，不可用旧 full 脚本做静态验收。
+## C-6.0.3 导航
+
+日常只看[指令合集](../指令合集.txt)。`rover` 在前台运行，使用当前用户的 systemd scope；Ctrl+C 正常退出，`rover stop` 只停止该 scope，不处理旧脚本、其他 ROS 会话或系统服务。
+
+首次部署：同步本工作区至 `~/cleanscout_rover` 并按 [C-6.0.2](C-6.0.2.md) 编译、验证三串口和桌面。保留用户的 `~/Desktop/my.rviz`（Fixed Frame = map，定位 /initialpose，目标 /move_base_simple/goal，由 launch 重映射到 /drive/goal）。在香橙派执行一次：
+
+```bash
+mkdir -p ~/.local/bin
+chmod +x ~/cleanscout_rover/tools/rover.sh
+ln -s ~/cleanscout_rover/tools/rover.sh ~/.local/bin/rover
+```
+
+需要桌面终端 PATH 包含 ~/.local/bin。桌面个性化配置不随源码分发；新设备若没有 my.rviz，可用 `cp -n ~/cleanscout_rover/src/clbrobot_project/clbrobot/launch/rover.rviz ~/Desktop/my.rviz` 建立初始配置。保留原始只读入口供诊断。下方分布式流程为历史记录，不可用旧 full 脚本做静态验收。
 
 | 入口 | 运行端与用途 | 实车边界 |
 | --- | --- | --- |

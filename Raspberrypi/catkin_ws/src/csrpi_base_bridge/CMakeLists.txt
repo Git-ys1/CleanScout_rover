@@ -25,6 +25,7 @@ catkin_install_python(PROGRAMS
   scripts/rf1_rx_only.py
   scripts/cmdvel_to_rf1.py
   scripts/cmd_vel_safety_gate.py
+  scripts/drive_guard.py
   scripts/rf1_vel_to_odom.py
   scripts/rf1_turn_calibrator.py
   scripts/scan_contract_stub.py

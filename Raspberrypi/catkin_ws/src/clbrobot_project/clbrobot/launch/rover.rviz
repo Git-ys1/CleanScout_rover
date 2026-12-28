@@ -34,11 +34,23 @@ Visualization Manager:
       Size (m): 0.035
       Color Transformer: FlatColor
       Color: 76; 255; 170
+    - Class: rviz/Path
+      Name: Global plan
+      Enabled: true
+      Topic: /move_base/GlobalPlanner/plan
+      Color: 255; 204; 64
+    - Class: rviz/Path
+      Name: Local plan
+      Enabled: true
+      Topic: /move_base/TebLocalPlannerROS/local_plan
+      Color: 255; 85; 110
   Tools:
     - Class: rviz/MoveCamera
     - Class: rviz/Select
     - Class: rviz/SetInitialPose
       Topic: /initialpose
+    - Class: rviz/SetGoal
+      Topic: /move_base_simple/goal
   Views:
     Current:
       Class: rviz/TopDownOrtho

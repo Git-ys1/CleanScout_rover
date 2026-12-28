@@ -2,6 +2,7 @@
   <!-- One sensor, odometry and TF authority per frame. Default: RX only. -->
   <arg name="mode"/>
   <arg name="start_rviz" default="false"/>
+  <arg name="rviz_config" default="$(find clbrobot)/launch/rover.rviz"/>
   <arg name="drive" default="false"/>
   <arg name="edge" default="off"/>
   <arg name="map_file" default="$(find clbrobot)/maps/407-5.22-2120.yaml"/>
@@ -13,11 +14,15 @@
   </include>
   <node unless="$(arg drive)" pkg="csrpi_base_bridge" type="rf1_rx_only.py"
         name="rf1_rx_only" output="screen" required="true"/>
+  <node if="$(arg drive)" pkg="csrpi_base_bridge" type="drive_guard.py"
+        name="drive_guard" output="screen" required="true">
+    <param name="mode" value="$(arg mode)"/>
+  </node>
   <include file="$(find clbrobot)/launch/cleanscout_local.launch">
     <arg name="mode" value="$(arg mode)"/>
     <arg name="map_file" value="$(arg map_file)"/>
     <arg name="cmd_in" value="$(arg prefix)/cmd_vel_nav"/>
-    <arg name="cmd_out" value="$(arg prefix)/cmd_vel"/>
+    <arg name="cmd_out" value="$(eval '/drive/limited' if arg('drive') else '/preview/cmd_vel')"/>
   </include>
   <group>
     <remap from="/cmd_vel" to="$(arg prefix)/cmd_vel"/>
@@ -42,7 +47,8 @@
     </include>
   </group>
   <node if="$(arg start_rviz)" pkg="rviz" type="rviz" name="rviz" required="true"
-        args="-d $(find clbrobot)/launch/rover.rviz" output="screen">
+        args="-d &quot;$(arg rviz_config)&quot;" output="screen">
+    <remap if="$(arg drive)" from="/move_base_simple/goal" to="/drive/goal"/>
     <env name="LD_PRELOAD" value="$(optenv CLB_RVIZ_PRELOAD)"/>
     <env name="DISABLE_ROS1_EOL_WARNINGS" value="1"/>
   </node>

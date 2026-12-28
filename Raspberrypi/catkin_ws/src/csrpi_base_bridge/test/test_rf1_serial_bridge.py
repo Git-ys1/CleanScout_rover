@@ -87,6 +87,23 @@ class Rf1SerialBridgeLockTest(unittest.TestCase):
 
         self.assertIs(bridge.current_connection(), new_conn)
 
+    def test_shutdown_waits_for_outstanding_read(self):
+        conn = BlockingSerial()
+        bridge = self.make_bridge(conn)
+        bridge.verified = False
+        bridge.publish_ready = lambda _: None
+        reader = threading.Thread(target=bridge.read_line_once)
+        reader.start()
+        self.assertTrue(conn.read_started.wait(.2))
+        closer = threading.Thread(target=bridge.close_serial)
+        closer.start()
+        self.assertFalse(conn.release_read.wait(.04))
+        conn.release_read.set()
+        reader.join(.5)
+        closer.join(.5)
+        self.assertFalse(closer.is_alive())
+        self.assertIsNone(bridge.current_connection())
+
 
 if __name__ == "__main__":
     unittest.main()

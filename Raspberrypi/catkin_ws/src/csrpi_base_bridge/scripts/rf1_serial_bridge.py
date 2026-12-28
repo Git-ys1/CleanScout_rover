@@ -127,7 +127,9 @@ class Rf1SerialBridge:
             self.last_vel_time = self.last_pwm_time = self.target_sample = None
 
         if conn is not None:
-            with self.serial_write_lock:
+            # The reader may still be inside pyserial's os.read(). Detach
+            # first, then wait outside connection_lock before closing the fd.
+            with self.serial_read_lock, self.serial_write_lock:
                 try:
                     conn.close()
                 except serial.SerialException:

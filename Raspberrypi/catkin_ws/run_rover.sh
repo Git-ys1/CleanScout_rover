@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
 # Live sensors; no wheel serial TX by default.
 set -eo pipefail
-if [[ $# != 1 || ( "$1" != nav && "$1" != mapping ) ]]; then
-  echo "Usage: bash run_rover.sh nav|mapping" >&2
+if [[ ( $# != 1 && ( $# != 2 || "$2" != --drive ) ) || ( "$1" != nav && "$1" != mapping ) ]]; then
+  echo "Usage: bash run_rover.sh nav|mapping [--drive]" >&2
   exit 2
 fi
 source "$(dirname "${BASH_SOURCE[0]}")/tools/prepare_ros.sh"
 python3 tests/check_stationary.py --ports
-args=(mode:="$1" start_rviz:="$gui" drive:=false)
+drive=false
+if [[ "${2:-}" == --drive ]]; then
+  [[ "${EDGE_MODE:-off}" == off ]] || { echo "Disable Edge for local drive" >&2; exit 2; }
+  if [[ "$1" == nav && -z "${MAP_FILE:-}" ]]; then
+    echo "Explicit MAP_FILE required for live navigation" >&2; exit 2
+  fi
+  drive=true
+fi
+args=(mode:="$1" start_rviz:="$gui" drive:="$drive")
+if [[ -n "${RVIZ_CONFIG:-}" ]]; then
+  [[ -f "$RVIZ_CONFIG" && -r "$RVIZ_CONFIG" ]] || { echo "Missing RViz config: $RVIZ_CONFIG" >&2; exit 1; }
+  args+=(rviz_config:="$RVIZ_CONFIG")
+fi
 case "${EDGE_MODE:-off}" in
   off) ;;
   telemetry|manual)
@@ -23,5 +35,9 @@ if [[ -n "${MAP_FILE:-}" ]]; then
   [[ -r "$map" ]] || { echo "Missing map: $map" >&2; exit 1; }
   args+=(map_file:="$map")
 fi
-echo "Live $1: read-only RF1, wheel commands isolated under /preview."
+if [[ "$drive" == true ]]; then
+  echo "LIVE DRIVE: wheels enabled. Keep power cutoff accessible. Ctrl+C exits."
+else
+  echo "Live $1: read-only RF1, wheel commands isolated under /preview."
+fi
 exec roslaunch clbrobot cleanscout_rover.launch "${args[@]}"

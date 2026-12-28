@@ -3,7 +3,11 @@
 本目录保存 CleanScout 小车的 ROS Noetic 工作空间、PC/树莓派启动入口、地图和阶段发布记录。
 `C-4.1.5` 起采用分层 README 管理目录；启动脚本暂不搬家，避免破坏实车上的绝对路径和脚本调用链。
 
-## C-6.0.2 当前入口
+## C-6.0.3 实车入口
+
+香橙派 NoMachine 桌面终端输入 `rover`。默认大图、桌面 my.rviz 和实车模式，不会自动发目标。[指令合集](指令合集.txt) · [部署](catkin_ws/README.md) · [实测与待复测问题](docs/C-6.0.3_单机导航实测与自动纠偏调研.md)
+
+## C-6.0.2 只读与诊断
 
 香橙派 `~/cleanscout_rover`：`bash run_rover.sh nav` 或 `bash run_rover.sh mapping`，加 `START_RVIZ=1` 在 NoMachine 桌面查看。两者均使用真实雷达和只读轮速，不能驱动车轮。详见 [单机部署与验收](catkin_ws/C-6.0.2.md)。
 
