@@ -4,6 +4,8 @@
   <arg name="start_rviz" default="false"/>
   <arg name="rviz_config" default="$(find clbrobot)/launch/rover.rviz"/>
   <arg name="drive" default="false"/>
+  <arg name="guarded_reverse" default="$(optenv CLEANSCOUT_REVERSE_TEST false)"/>
+  <arg name="reverse_live" value="$(eval arg('drive') and arg('mode') == 'nav' and arg('guarded_reverse'))"/>
   <arg name="edge" default="off"/>
   <arg name="map_file" default="$(find clbrobot)/maps/407-5.22-2120.yaml"/>
   <arg name="prefix" value="$(eval '' if arg('drive') else '/preview')"/>
@@ -17,13 +19,40 @@
   <node if="$(arg drive)" pkg="csrpi_base_bridge" type="drive_guard.py"
         name="drive_guard" output="screen" required="true">
     <param name="mode" value="$(arg mode)"/>
+    <param name="guarded_reverse" value="$(arg reverse_live)" type="bool"/>
   </node>
   <include file="$(find clbrobot)/launch/cleanscout_local.launch">
     <arg name="mode" value="$(arg mode)"/>
     <arg name="map_file" value="$(arg map_file)"/>
     <arg name="cmd_in" value="$(arg prefix)/cmd_vel_nav"/>
+    <arg name="guarded_reverse" value="$(arg reverse_live)"/>
     <arg name="cmd_out" value="$(eval '/drive/limited' if arg('drive') else '/preview/cmd_vel')"/>
   </include>
+  <!-- Single-board wheel odometry: correct frequently at low speed. -->
+  <group if="$(eval arg('drive') and arg('mode') == 'nav')" ns="amcl">
+    <!-- Score the full set of sampled beams, without a second TF publisher. -->
+    <param name="laser_model_type" value="likelihood_field_prob"/>
+    <param name="laser_sigma_hit" value="0.16"/>
+    <param name="update_min_d" value="0.04"/>
+    <param name="update_min_a" value="0.05"/>
+    <param name="resample_interval" value="1"/>
+  </group>
+  <!-- Supervised 360-degree A3 test only. Keep legacy and preview profiles unchanged. -->
+  <!-- INTERPOLATE: a goal behind the mecanum chassis need not turn the nose around. -->
+  <param if="$(arg reverse_live)" name="move_base/GlobalPlanner/orientation_mode" value="2"/>
+  <group if="$(arg reverse_live)" ns="move_base/TebLocalPlannerROS">
+    <param name="global_plan_overwrite_orientation" value="false"/>
+    <param name="force_reinit_new_goal_dist" value="0.08"/>
+    <param name="penalty_epsilon" value="0.01"/>
+    <param name="allow_init_with_backwards_motion" value="true"/>
+    <param name="weight_kinematics_forward_drive" value="0.0"/>
+    <param name="max_vel_x_backwards" value="0.10"/>
+    <param name="enable_homotopy_class_planning" value="false"/>
+    <param name="no_inner_iterations" value="3"/>
+    <param name="no_outer_iterations" value="2"/>
+    <param name="xy_goal_tolerance" value="0.06"/>
+    <param name="yaw_goal_tolerance" value="0.16"/>
+  </group>
   <group>
     <remap from="/cmd_vel" to="$(arg prefix)/cmd_vel"/>
     <remap from="/rf1/wheel_target_ms" to="$(arg prefix)/rf1/wheel_target_ms"/>

@@ -5,6 +5,7 @@
   <arg name="map_file" default="$(find clbrobot)/maps/407-5.22-2120.yaml" />
   <arg name="cmd_in" default="/cmd_vel_nav" />
   <arg name="cmd_out" default="/cmd_vel" />
+  <arg name="guarded_reverse" default="false" />
   <param name="use_sim_time" value="false" />
 
   <include file="$(find clbrobot)/launch/robot_state_publisher.launch" />
@@ -20,6 +21,7 @@
   <include file="$(find csrpi_base_bridge)/launch/cmd_vel_safety_gate.launch">
     <arg name="input_topic" value="$(arg cmd_in)" />
     <arg name="output_topic" value="$(arg cmd_out)" />
+    <arg name="min_vx" value="$(eval -0.10 if arg('guarded_reverse') and arg('cmd_out') == '/drive/limited' and arg('mode') == 'nav' else 0.0)" />
   </include>
 
   <group if="$(eval arg('mode') == 'nav')">

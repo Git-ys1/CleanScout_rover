@@ -136,7 +136,10 @@ exec() { printf '%s\n' "$@"; }
         includes = root.findall('include')
         self.assertEqual(includes[0].get('file'), '$(find clbrobot)/launch/robot_state_publisher.launch')
         self.assertEqual(includes[1].get('file'), '$(find csrpi_base_bridge)/launch/cmd_vel_safety_gate.launch')
-        self.assertEqual(arguments(includes[1]), {'input_topic': '$(arg cmd_in)', 'output_topic': '$(arg cmd_out)'})
+        self.assertEqual(root.find("arg[@name='guarded_reverse']").get('default'), 'false')
+        self.assertEqual(arguments(includes[1]), {
+            'input_topic': '$(arg cmd_in)', 'output_topic': '$(arg cmd_out)',
+            'min_vx': "$(eval -0.10 if arg('guarded_reverse') and arg('cmd_out') == '/drive/limited' and arg('mode') == 'nav' else 0.0)"})
         odom = root.find("node[@type='rf1_vel_to_odom.py']")
         params = {p.get('name'): p.get('value') for p in odom.findall('param')}
         self.assertEqual(params, {'k_m': '0.342587', 'odom_frame': 'odom', 'base_frame': 'base_link',

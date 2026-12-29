@@ -1,6 +1,6 @@
-# CleanScout_rover · C-6.0.3
+# CleanScout_rover · C-6.0.4
 
-实验室清扫巡检机器人。香橙派单机 ROS Noetic 已跑通实车导航，无需树莓派、Ubuntu PC 或云端令牌。[日常指令](Raspberrypi/指令合集.txt)默认实车，启动不会自动发车。[控制与局部地图更新超时](Raspberrypi/docs/C-6.0.3_单机导航实测与自动纠偏调研.md)待复测。
+实验室清扫巡检机器人。香橙派单机 ROS Noetic 在行驶中用激光修正定位，无需树莓派、Ubuntu PC 或云端令牌。[日常指令](Raspberrypi/指令合集.txt)默认实车、不自动发车、禁倒车。全周雷达下可单独开启受保护倒车试验。[发布说明](Raspberrypi/releases/C-6.0.4/RELEASE.md) · [实车与录包对照](Raspberrypi/docs/C-6.0.4_单板导航与后向观测.md)
 
 ## 开发入口
 
