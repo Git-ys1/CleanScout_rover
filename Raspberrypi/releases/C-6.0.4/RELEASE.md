@@ -1,3 +1,9 @@
+## 答辩资料（发布附件）
+
+[指标与实验方法](https://github.com/Git-ys1/CleanScout_rover/releases/download/C-6.0.4/C-6.0.4-defense.md) · [20 行制图数据 CSV](https://github.com/Git-ys1/CleanScout_rover/releases/download/C-6.0.4/C-6.0.4-metrics.csv) · [6 项可行性研究索引](https://github.com/Git-ys1/CleanScout_rover/releases/download/C-6.0.4/C-6.0.4-feasibility.md)
+
+同包回放 A、B 的平均贴图率分别提高 **26.1、16.3 个百分点**，相对提升 50.39%、28.20%；低十分位分别提高 **38.3、35.4 个百分点**。柜前后向观测窗口从 36/64 提至 64/64（+43.75 个百分点）。后者是传感器窗口通过率，不是整车到达率。
+
 ## 这次改进发生在转弯过程中
 
 原来已有 AMCL，但几次转弯中轮速里程计给出的转角明显小于激光估角，定位修正有时跟不上。C-6.0.4 在香橙派实车导航中改用概率似然场（`likelihood_field_prob`，`laser_sigma_hit=0.16`），运动更新阈值设为 4 cm / 0.05 rad。停车最多补测 2 次，重新起步即中断。不增加常驻定位节点，不在行驶中反复重置初始位姿。
