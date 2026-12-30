@@ -153,6 +153,15 @@ class TestDriveGuard(unittest.TestCase):
         self.assertEqual(h, [])
         self.assertIn("near", why)
 
+    def test_boundary_holds_zero_and_deeper_hit_wins(self):
+        h, why = self.replay(269.5, .25, .548)
+        self.assertFalse(h)
+        self.assertEqual(guard.cancel_after(why), 2.3)
+        self.s.ranges[1200] = .35  # +120 degrees; later than -90.5 in the scan
+        self.assertEqual(guard.cancel_after(guard.rear_observation(self.s)[1]), 0.)
+        self.assertEqual(guard.cancel_after('stale scan'), 0.)
+        self.assertEqual(guard.cancel_after('near side'), 0.)
+
     def command(self, y=0., w=0., x=-.05):
         cmd = Twist()
         cmd.linear.x, cmd.linear.y, cmd.angular.z = x, y, w

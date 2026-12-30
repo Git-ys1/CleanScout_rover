@@ -117,6 +117,16 @@ exec() { printf '%s\n' "$@"; }
             self.assertIn('# export ROS_MASTER_URI=', code)
             self.assertIn('# source "${SCRIPT_DIR}/cleanscout_network.sh"', code)
 
+    def test_rover_yaw_scale_only_overrides_live_navigation_feedback(self):
+        root = ET.parse(ROBOT / 'launch/cleanscout_rover.launch').getroot()
+        scales = [p for p in root.iter('param') if p.get('name').endswith('/k_m')]
+        self.assertEqual(len(scales), 1)
+        self.assertEqual(scales[0].get('name'), '/rf1_vel_to_odom/k_m')
+        self.assertEqual(scales[0].get('if'), "$(eval arg('drive') and arg('mode') == 'nav')")
+        self.assertEqual(scales[0].get('value'), '0.239')
+        include = root.find("include[@file='$(find clbrobot)/launch/cleanscout_local.launch']")
+        self.assertLess(list(root).index(include), list(root).index(scales[0]))
+
     def test_launch_graph_and_preserved_algorithms(self):
         root = ET.parse(ROBOT / 'launch/cleanscout_local.launch').getroot()
         groups = root.findall('group')

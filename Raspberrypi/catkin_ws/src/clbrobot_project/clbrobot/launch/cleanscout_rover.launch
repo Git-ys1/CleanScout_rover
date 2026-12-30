@@ -4,7 +4,10 @@
   <arg name="start_rviz" default="false"/>
   <arg name="rviz_config" default="$(find clbrobot)/launch/rover.rviz"/>
   <arg name="drive" default="false"/>
-  <arg name="guarded_reverse" default="$(optenv CLEANSCOUT_REVERSE_TEST false)"/>
+  <arg name="auto_locate" default="$(optenv CLEANSCOUT_AUTOLOC false)"/>
+  <node if="$(eval arg('drive') and arg('mode') == 'nav' and arg('auto_locate'))"
+        pkg="csrpi_base_bridge" type="rover_pose.py" name="startup_pose" args="auto" output="screen"/>
+  <arg name="guarded_reverse" default="$(optenv CLEANSCOUT_GUARDED_REVERSE false)"/>
   <arg name="reverse_live" value="$(eval arg('drive') and arg('mode') == 'nav' and arg('guarded_reverse'))"/>
   <arg name="edge" default="off"/>
   <arg name="map_file" default="$(find clbrobot)/maps/407-5.22-2120.yaml"/>
@@ -28,6 +31,9 @@
     <arg name="guarded_reverse" value="$(arg reverse_live)"/>
     <arg name="cmd_out" value="$(eval '/drive/limited' if arg('drive') else '/preview/cmd_vel')"/>
   </include>
+  <!-- C-6.0.5: measured yaw scale for feedback only. Keep the wheel command
+       conversion, read-only preview and mapping at their original values. -->
+  <param if="$(eval arg('drive') and arg('mode') == 'nav')" name="/rf1_vel_to_odom/k_m" value="0.239"/>
   <!-- Single-board wheel odometry: correct frequently at low speed. -->
   <group if="$(eval arg('drive') and arg('mode') == 'nav')" ns="amcl">
     <!-- Score the full set of sampled beams, without a second TF publisher. -->
@@ -46,6 +52,9 @@
     <param name="penalty_epsilon" value="0.01"/>
     <param name="allow_init_with_backwards_motion" value="true"/>
     <param name="weight_kinematics_forward_drive" value="0.0"/>
+    <!-- Prefer a wider berth before the 0.55 m rear gate. Soft costs only. -->
+    <param name="inflation_dist" value="0.47"/>
+    <param name="weight_inflation" value="4.0"/>
     <param name="max_vel_x_backwards" value="0.10"/>
     <param name="enable_homotopy_class_planning" value="false"/>
     <param name="no_inner_iterations" value="3"/>

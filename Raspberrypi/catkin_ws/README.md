@@ -1,8 +1,8 @@
 # CleanScout catkin_ws
 
-## C-6.0.4 导航
+## C-6.0.5 导航
 
-普通 `rover` 禁倒车。仅在雷达物理视野恢复全周、车尾线束固定、周围净空且有人看护时用 `CLEANSCOUT_REVERSE_TEST=true rover` 试倒车。两种入口都需初定位，之后由 AMCL 随行修正。见[版本实测](../docs/C-6.0.4_单板导航与后向观测.md)。
+`rover` 已默认启用受保护倒车和一次启动定位。要求雷达物理视野全周、线束固定、场地净空且有人看护。确认贴图再选目标。另开终端用 `rover mark A` 记录停车位，`rover go A` 前往，`rover cancel` 取消。见[版本实测](../docs/C-6.0.5_转角标定与斜向验收.md)。
 
 日常只看[指令合集](../指令合集.txt)。`rover` 在前台运行，使用当前用户的 systemd scope；Ctrl+C 正常退出，`rover stop` 只停止该 scope，不处理旧脚本、其他 ROS 会话或系统服务。
 

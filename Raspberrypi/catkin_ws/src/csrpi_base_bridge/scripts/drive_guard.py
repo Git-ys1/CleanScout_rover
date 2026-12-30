@@ -10,11 +10,12 @@ from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32MultiArray, Int16MultiArray
-from std_srvs.srv import Empty
+from std_srvs.srv import Empty, Trigger
 
 
 SETTLE_REQUESTS = 2  # finish the last sub-threshold motion, not global recovery
 STOP_RANGE = .55
+REPLAN_WINDOW = 2.3  # one 0.5 Hz global planner cycle plus controller latency
 # costmap_mecanum_params.yaml and base_link_to_laser_joint (yaw=0).
 HALF_LENGTH, HALF_WIDTH = .122, .1275
 LASER_X, LASER_Y = .0745, .0065
@@ -46,6 +47,7 @@ def rear_observation(scan):
             not 0 < scan.range_min <= .2 < STOP_RANGE < scan.range_max):
         return None, 'invalid scan geometry'
     hits = bytearray(360)
+    nearest = STOP_RANGE
     for i, value in enumerate(scan.ranges):
         deg = math.degrees(scan.angle_min + i * scan.angle_increment) % 360
         if not math.isfinite(value):
@@ -53,10 +55,14 @@ def rear_observation(scan):
         idx = int(deg) % 360
         if value < STOP_RANGE:
             if 90 <= deg < 270:
-                return None, 'near %.3f m at %.1f deg' % (value, deg)
+                if value < nearest:
+                    nearest, bearing = value, deg
             hits[idx] = 255
         elif value <= scan.range_max and hits[idx] < 254:
             hits[idx] += 1
+    if nearest < STOP_RANGE:
+        kind = 'near boundary' if nearest >= .50 else 'near'
+        return None, '%s %.3f m at %.1f deg' % (kind, nearest, bearing)
     # A broad rear outage is never excused by a change of direction.
     if any(sum(hits[i:i+30]) < 5 for i in range(90, 241, 15)):
         return None, 'sparse sector across rear'
@@ -116,6 +122,15 @@ def limited(cmd, reverse=False, nav=False):
     return out
 
 
+def cancel_after(reason):
+    # Reverse stays zero immediately, including during the replan window.
+    if reason.startswith('near boundary'):
+        return REPLAN_WINDOW
+    if reason.startswith(('near', 'invalid', 'stale', 'no scan')):
+        return 0.
+    return .8
+
+
 class DriveGuard:
     def __init__(self):
         mode = rospy.get_param('~mode')
@@ -145,6 +160,7 @@ class DriveGuard:
             rospy.loginfo('Nav forward cap 0.20 m/s; AMCL stationary updates enabled (max %d)', SETTLE_REQUESTS)
             rospy.Subscriber('/initialpose', PoseWithCovarianceStamped, self.locate, queue_size=1)
             rospy.Subscriber('/drive/goal', PoseStamped, self.goal, queue_size=1)
+            self.cancel_service = rospy.Service('/drive/cancel', Trigger, self.cancel_goal)
         rospy.Subscriber('/drive/stop', Bool, self.stop, queue_size=1)
         rospy.on_shutdown(self.halt)
 
@@ -203,6 +219,10 @@ class DriveGuard:
         if self.nav:
             self.cancel.publish(GoalID())
 
+    def cancel_goal(self, _request):
+        self.halt()
+        return True, '已关闭驱动放行并请求取消目标；请确认停稳，导航保留。'
+
     def stop(self, msg):
         if msg.data:
             self.halt()
@@ -252,14 +272,14 @@ class DriveGuard:
                 if self.armed or not self.nav:
                     cmd = limited(self.data['/drive/limited'][1], self.reverse, self.nav)
                     reason = self.reverse_block(cmd) if cmd.linear.x < 0 else ''
-                    if not reason:
+                    if not reason and cmd != Twist():
                         self.blocked_since = None
-                    else:
+                    elif reason:
                         cmd = Twist()
                         if self.blocked_since is None:
                             self.blocked_since = now
                             rospy.logwarn('Reverse paused: %s', reason)
-                        if reason.startswith(('near', 'invalid', 'stale', 'no scan')) or now - self.blocked_since >= .8:
+                        if now - self.blocked_since >= cancel_after(reason):
                             self.halt()
                             rospy.logwarn('Reverse blocked: %s; goal cancelled', reason)
                             continue

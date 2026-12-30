@@ -10,13 +10,18 @@ if [[ $# == 1 && $1 == stop ]]; then
   fi
   exec systemctl --user stop "$unit"
 fi
-if (( $# != 0 )); then
-  echo '用法：rover 或 rover stop' >&2
-  exit 2
-fi
-
 ws="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
 cd "$ws"
+case "${1:-}" in
+  pose|mark|points|locate|detour|go|cancel)
+    set +u
+    source ./use_cleanscout_local.sh
+    exec timeout 30 python3 src/csrpi_base_bridge/scripts/rover_pose.py "$@" ;;
+  "") ;;
+  *) echo '用法：rover [stop|cancel|pose|mark 名称 [--replace]|go 名称|points|locate|detour]' >&2; exit 2 ;;
+esac
+export CLEANSCOUT_AUTOLOC="${CLEANSCOUT_AUTOLOC:-true}"
+export CLEANSCOUT_GUARDED_REVERSE=true
 export EDGE_MODE=off START_RVIZ=1 MAP_FILE=407-5.22-2120.yaml
 export RVIZ_CONFIG="$HOME/Desktop/my.rviz"
 [[ -n "${DISPLAY:-}" ]] || { echo '请在香橙派桌面终端启动。' >&2; exit 1; }
