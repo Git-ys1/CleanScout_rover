@@ -3,12 +3,18 @@
     {
       "path": "pages/index/index",
       "style": {
+        // #ifdef H5
+        "navigationStyle": "custom",
+        // #endif
         "navigationBarTitleText": "设备概况"
       }
     },
     {
       "path": "pages/auth/login",
       "style": {
+        // #ifdef H5
+        "navigationStyle": "custom",
+        // #endif
         "navigationBarTitleText": "登录"
       }
     },
@@ -21,12 +27,18 @@
     {
       "path": "pages/chat/index",
       "style": {
+        // #ifdef H5
+        "navigationStyle": "custom",
+        // #endif
         "navigationBarTitleText": "对话控制"
       }
     },
     {
       "path": "pages/admin/index",
       "style": {
+        // #ifdef H5
+        "navigationStyle": "custom",
+        // #endif
         "navigationBarTitleText": "管理后台"
       }
     },
@@ -44,6 +56,13 @@
     },
     // #ifdef H5
     {
+      "path": "pages/navigation/index",
+      "style": {
+        "navigationBarTitleText": "导航工作台",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/record/index",
       "style": {
         "navigationBarTitleText": "巡检录像",
@@ -54,6 +73,9 @@
     {
       "path": "pages/profile/index",
       "style": {
+        // #ifdef H5
+        "navigationStyle": "custom",
+        // #endif
         "navigationBarTitleText": "个人中心"
       }
     }

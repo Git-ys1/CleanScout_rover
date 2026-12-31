@@ -4,7 +4,13 @@
   "private": true,
   "description": "V线设备前端控制端立项冻结工程（uni-app Vue3 CLI）",
   "scripts": {
+    "dev:agent": "node scripts/start-navigation.mjs --agent",
+    "dev:robot": "node scripts/start-navigation.mjs --robot",
+    "chat:cli": "python -B ../OrangePi/agent/chat_local.py",
+    "dev:navigation": "node scripts/start-navigation.mjs",
+    "test:navigation:browser": "playwright test --config scripts/navigation.playwright.config.mjs",
     "test:chat-store": "node --test scripts/test-chat-store.mjs",
+    "test:workbench:browser": "playwright test --config scripts/workbench.playwright.config.mjs",
     "local:edge": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/start-local-edge.ps1",
     "dev:custom": "uni -p",
     "dev:h5": "uni --mode h5.local",
@@ -77,6 +83,7 @@
     "@dcloudio/uni-cli-shared": "3.0.0-5000720260410001",
     "@dcloudio/uni-stacktracey": "3.0.0-5000720260410001",
     "@dcloudio/vite-plugin-uni": "3.0.0-5000720260410001",
+    "@playwright/test": "1.66.1",
     "@vue/runtime-core": "^3.4.21",
     "vite": "5.2.8"
   }

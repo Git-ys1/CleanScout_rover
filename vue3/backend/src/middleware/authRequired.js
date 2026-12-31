@@ -20,7 +20,7 @@ export async function resolveAuthenticatedUserByToken(token) {
   const payload = verifyToken(token)
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
-    select: { id: true, username: true, role: true, isEnabled: true },
+    select: { id: true, username: true, role: true, isEnabled: true, authVersion: true },
   })
 
   if (!user) {
@@ -29,6 +29,10 @@ export async function resolveAuthenticatedUserByToken(token) {
 
   if (!user.isEnabled) {
     throw createHttpError(403, '当前用户已停用', 'AUTH_USER_DISABLED')
+  }
+
+  if ((payload.version ?? 0) !== user.authVersion) {
+    throw createHttpError(401, '账号权限或密码已更新，请重新登录', 'AUTH_SESSION_REVOKED')
   }
 
   return user

@@ -11,7 +11,9 @@ node_modules
 .DS_Store
 dist
 .test-tmp/
+.vendor/
 .runtime.local/
+data/patrol/*.sqlite3*
 tools/orangepi-yolo-agent/**/.venv/
 tools/orangepi-yolo-agent/.cloud-agent.json
 tools/orangepi-yolo-agent/.voice.json

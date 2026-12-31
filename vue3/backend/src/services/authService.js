@@ -93,7 +93,7 @@ export async function loginUser({ username, password }) {
   }
 
   return {
-    token: signToken(safeUser),
+    token: signToken({ ...safeUser, authVersion: user.authVersion }),
     user: safeUser,
   }
 }

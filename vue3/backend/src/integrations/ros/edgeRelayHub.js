@@ -2,6 +2,7 @@ import bcrypt from 'bcrypt'
 import WebSocket, { WebSocketServer } from 'ws'
 import { prisma } from '../../utils/prisma.js'
 import { isZeroCommand } from './dto.js'
+import { liveNavigation,MAX_NAV_BYTES } from '../../navigation/live.js'
 
 function safeJsonParse(data) {
   try {
@@ -213,10 +214,13 @@ export function createEdgeRelayHub(config, cache) {
       capabilities,
       lastSeenAt: now.getTime(),
       lastTelemetryAt: '',
+      nav: process.env.NAV_LIVE_ENABLED === 'true' && config.edgeDeviceAuthRequired && payload.navVersion === 1 && capabilities.includes('navigation_readonly_v1'),
+      streamId: payload.streamId,
     }
 
     socket.edgeRelaySession = session
     sessions.set(deviceId, session)
+    if(session.nav)liveNavigation.begin(deviceId,session.streamId,frame=>sendJson(socket,frame))
     cache.setEdgeRelayConnected({ connected: true, deviceId, at: now.toISOString() })
     logEdge('hello-accepted', {
       deviceId,
@@ -228,8 +232,11 @@ export function createEdgeRelayHub(config, cache) {
       op: 'hello_ack',
       deviceId,
       accepted: true,
+      ...(session.nav?{navVersion:1,streamId:session.streamId,navMode:'readonly'}:{}),
       ts: Date.now(),
     })
+
+    if(session.nav)liveNavigation.request(deviceId)
 
     return true
   }
@@ -306,6 +313,12 @@ export function createEdgeRelayHub(config, cache) {
       reject(socket, 'EDGE_HELLO_REQUIRED', 'hello is required before telemetry')
       return
     }
+    if(payload.op?.startsWith('nav_')){
+      if(!session.nav)throw new Error('NAV_PROTOCOL_UNSUPPORTED')
+      liveNavigation.accept(session.deviceId,session.streamId,payload)
+      session.lastSeenAt=Date.now()
+      return
+    }
 
     if (payload.op === 'heartbeat') {
       await handleHeartbeat(session, payload)
@@ -363,10 +376,13 @@ export function createEdgeRelayHub(config, cache) {
       }
     }, config.edgeHelloTimeoutMs)
 
-    socket.on('message', (data) => {
-      handleMessage(socket, data).catch((error) => {
-        cache.setRelayError(error.message || 'edge-relay message failed')
-      })
+    let processing=false, queued=[],bytes=0
+    socket.on('message', (data,binary) => {
+      if(binary||bytes+data.length>MAX_NAV_BYTES*2)return reject(socket,'EDGE_QUEUE_LIMIT','bounded input queue exceeded')
+      queued.push(data);bytes+=data.length
+      if(processing)return
+      processing=true
+      ;(async()=>{try{while(queued.length&&isOpen(socket)){const raw=queued.shift();bytes-=raw.length;await handleMessage(socket,raw)}}finally{queued=[];bytes=0;processing=false}})().catch(()=>reject(socket,'EDGE_MESSAGE_FAILED','message processing failed'))
     })
 
     socket.on('close', (code, reason) => {
@@ -389,6 +405,7 @@ export function createEdgeRelayHub(config, cache) {
       }
 
       if (sessions.get(session.deviceId)?.socket === socket) {
+        if(session.nav)liveNavigation.end(session.deviceId,session.streamId)
         sessions.delete(session.deviceId)
         cache.setEdgeRelayConnected({ connected: false })
         updateDeviceDisconnect(session.deviceId).catch(() => {})
@@ -422,7 +439,7 @@ export function createEdgeRelayHub(config, cache) {
       return
     }
 
-    wss = new WebSocketServer({ noServer: true })
+    wss = new WebSocketServer({ noServer: true,maxPayload:MAX_NAV_BYTES,perMessageDeflate:false })
     wss.on('connection', handleConnection)
 
     server.on('upgrade', (request, socket, head) => {
@@ -460,6 +477,7 @@ export function createEdgeRelayHub(config, cache) {
     }
 
     const session = getActiveSession()
+    if(session?.nav)throw new Error('NAV_READ_ONLY_PROTOCOL')
 
     if (!session) {
       throw new Error('edge-relay device is not connected')
@@ -497,6 +515,7 @@ export function createEdgeRelayHub(config, cache) {
     }
 
     const session = getActiveSession()
+    if(session?.nav)throw new Error('NAV_READ_ONLY_PROTOCOL')
 
     if (!session) {
       throw new Error('edge-relay device is not connected')
@@ -526,6 +545,7 @@ export function createEdgeRelayHub(config, cache) {
     }
 
     const session = getActiveSession()
+    if(session?.nav)throw new Error('NAV_READ_ONLY_PROTOCOL')
 
     if (!session) {
       throw new Error('edge-relay device is not connected')
@@ -572,6 +592,8 @@ export function createEdgeRelayHub(config, cache) {
     }
 
     if (wss) {
+      for(const session of sessions.values()){if(session.nav)liveNavigation.end(session.deviceId,session.streamId);session.socket.terminate()}
+      sessions.clear()
       wss.close()
       wss = null
     }

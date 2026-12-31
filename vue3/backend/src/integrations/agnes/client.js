@@ -1,4 +1,5 @@
 import { createHttpError } from '../../utils/response.js'
+import { createSseParser } from '../../../../shared/sse.mjs'
 
 export function getAgnesConfig() {
   const timeoutMs = Number(process.env.AGNES_TIMEOUT_MS || 60000)
@@ -14,7 +15,7 @@ export function getAgnesConfig() {
   }
 }
 
-export async function callAgnes(messages) {
+export async function callAgnes(messages, { onDelta, signal } = {}) {
   const config = getAgnesConfig()
   if (!config.key) throw createHttpError(503, '服务端未配置 AGNES_API_KEY，请联系管理员', 'AGNES_KEY_MISSING')
   let endpoint
@@ -26,16 +27,48 @@ export async function callAgnes(messages) {
     throw createHttpError(503, 'AGNES_BASE_URL 配置无效', 'AGNES_CONFIG_INVALID')
   }
   const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) controller.abort()
   const timer = setTimeout(() => controller.abort(), config.timeoutMs)
   try {
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error', signal: controller.signal,
       headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, messages: [{ role: 'system', content: config.prompt }, ...messages], max_tokens: 2048, stream: false }),
+      body: JSON.stringify({ model: config.model, messages: [{ role: 'system', content: config.prompt }, ...messages], max_tokens: 2048, stream: Boolean(onDelta) }),
     })
     if (!response.ok) {
       const hint = { 401: '密钥无效', 403: '无访问权限', 429: '限流或额度不足' }[response.status] || '模型服务拒绝请求'
       throw createHttpError(502, `Agnes 调用失败（HTTP ${response.status}：${hint}），可以重试`, 'AGNES_HTTP_ERROR')
+    }
+    if (onDelta) {
+      if (!response.headers.get('content-type')?.includes('text/event-stream') || !response.body) {
+        throw createHttpError(502, '模型未返回约定的流式响应', 'AGNES_STREAM_INVALID')
+      }
+      let answer = '', terminal = false, reason = ''
+      const parser = createSseParser(({ data }) => {
+        if (data === '[DONE]') { terminal = true; return }
+        const payload = JSON.parse(data)
+        if (payload.error) throw createHttpError(502, '模型输出中断，请重试', 'AGNES_STREAM_FAILED')
+        const choice = payload.choices?.[0]
+        const delta = choice?.delta?.content
+        if (typeof delta === 'string' && delta) {
+          answer += delta
+          if (answer.length > 100000) throw createHttpError(502, '模型回复过长', 'AGNES_STREAM_LIMIT')
+          onDelta(delta)
+        }
+        if (choice?.finish_reason) { reason = choice.finish_reason; terminal = true }
+      })
+      const reader = response.body.getReader(), decoder = new TextDecoder()
+      try {
+        while (!terminal) {
+          const { done, value } = await reader.read()
+          if (done) break
+          parser.push(decoder.decode(value, { stream: true }))
+        }
+        if (!terminal || !answer.trim()) throw createHttpError(502, '模型回复未完整结束，请重试', 'AGNES_STREAM_INCOMPLETE')
+        return answer.trim() + (reason === 'length' ? '\n（回复达到长度限制，可继续追问。）' : '')
+      } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
     }
     const data = await response.json()
     const choice = data?.choices?.[0]
@@ -48,5 +81,6 @@ export async function callAgnes(messages) {
     throw createHttpError(502, '无法获取 Agnes 回复，请检查服务端网络或稍后重试', 'AGNES_NETWORK_ERROR')
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
   }
 }

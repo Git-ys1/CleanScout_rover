@@ -8,6 +8,7 @@ export function signToken(user) {
     {
       username: user.username,
       role: user.role,
+      version: user.authVersion ?? 0,
     },
     JWT_SECRET,
     {

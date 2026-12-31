@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { useChatStore } from './chat.js'
+import { useAdminStore } from './admin.js'
 import {
   requestCurrentUser,
   requestLogin,
@@ -46,7 +47,7 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     applySession(token, userInfo) {
-      if (this.token !== token || this.userInfo?.id !== userInfo?.id) useChatStore().reset()
+      if (this.token !== token || this.userInfo?.id !== userInfo?.id) { useChatStore().reset(); useAdminStore().$reset() }
       this.token = token || ''
       this.userInfo = userInfo || null
       this.role = userInfo?.role || ''
@@ -58,6 +59,7 @@ export const useAuthStore = defineStore('auth', {
     },
     clearSession() {
       useChatStore().reset()
+      useAdminStore().$reset()
       this.token = ''
       this.userInfo = null
       this.role = ''

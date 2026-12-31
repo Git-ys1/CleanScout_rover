@@ -1,0 +1,23 @@
+{
+  "phase": "text-only",
+  "model": "deepseek-flash",
+  "enabled_tools": ["get_capabilities", "list_workspace", "read_workspace"],
+  "enabled_features": ["streaming_chat", "in_memory_history", "curated_workspace", "local_cli_web_shared_session"],
+  "shared_mode": {
+    "requires": "authenticated_local_backend",
+    "enabled_tools": ["memory_search", "conversation_search"],
+    "enabled_features": ["per_account_sqlite_history", "multiple_conversations", "archive_restore_delete", "editable_core_and_archive_memory"],
+    "retrieval": "keyword_search",
+    "note": "独立 run.cmd/run.sh 仍为进程内临时会话，不具备共享模式的持久化和检索。"
+  },
+  "disabled": {
+    "navigation": "尚未接入 C 线，没有任何运动执行器",
+    "chassis": "尚未接入",
+    "arm": "尚未接入",
+    "camera": "尚未接入",
+    "asr_tts": "新入口不加载 Sherpa、Piper、Melo",
+    "local_llm": "新入口不加载 Qwen",
+    "shell": "不提供任意命令工具",
+    "remote_edge": "本机 CLI 与网页已接通；香橙派远端 Edge 尚未接入"
+  }
+}

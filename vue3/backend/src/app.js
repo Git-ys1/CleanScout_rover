@@ -19,6 +19,8 @@ import { errorHandler } from './middleware/errorHandler.js'
 import { authRequired } from './middleware/authRequired.js'
 import { appAvailabilityRequired } from './middleware/appAvailabilityRequired.js'
 import { imageAsset } from './controllers/chatController.js'
+import { navigationApi, navigationView } from './navigation/server.js'
+import { agentLocalRoutes } from './agentLocal/routes.js'
 
 const app = express()
 
@@ -84,6 +86,7 @@ app.get('/', (_req, res) => {
 app.use('/api/auth', authRoutes)
 app.use('/api/device', deviceRoutes)
 app.use('/api/chat', chatRoutes)
+app.use('/api/agent-local', agentLocalRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/asr', asrRoutes)
 app.use('/api/integrations', integrationsRoutes)
@@ -94,6 +97,8 @@ app.use('/api/thermal', thermalRoutes)
 app.use('/api/voice/debug', voiceDebugRoutes)
 app.use('/api/voice/device', voiceDeviceRoutes)
 app.use('/api/yolo', yoloRoutes)
+app.use('/api/navigation', navigationApi)
+app.use('/navigation', navigationView)
 
 app.use((req, _res, next) => {
   const error = new Error(`Route ${req.method} ${req.originalUrl} not found`)

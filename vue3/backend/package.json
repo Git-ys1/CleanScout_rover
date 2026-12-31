@@ -6,6 +6,8 @@
   "description": "V线 V-1.4.0 backend service shell",
   "main": "src/server.js",
   "scripts": {
+    "test:navigation": "node --test scripts/navigation.test.mjs",
+    "test:workbench": "node --test scripts/workbench.test.mjs",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "prisma:generate": "prisma generate",

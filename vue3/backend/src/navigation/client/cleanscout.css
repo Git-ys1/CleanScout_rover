@@ -1,0 +1,17 @@
+/* Interface only: upstream canvas geometry, transform and rendering are unchanged. */
+body { font-family: "Microsoft YaHei", "Noto Sans SC", sans-serif; }
+#icon_bar { height: 82px !important; background: #172538ed; border-bottom: 1px solid #354d66; }
+#icon_container { display: flex; width: max-content !important; height: 82px !important; gap: 4px; padding: 0 8px; }
+#icon_bar_handle { display: none; }
+.icon[data-label] { width: 76px; height: 78px; display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; }
+.icon[data-label]::after { content: attr(data-label); font-size: 11px; line-height: 22px; white-space: nowrap; color: #d2e1ef; pointer-events: none; }
+.icon[data-label] img, .icon[data-label] object { width: 42px; height: 42px; pointer-events: none; }
+.icon[role="button"] { cursor: pointer; border-radius: 6px; }
+.icon[role="button"]:hover, .icon[role="button"]:focus-visible { background: #304963; outline: 2px solid #67b8ff; }
+.modal_inner { position: relative; box-sizing: border-box; width: min(540px, calc(100vw - 32px)); min-width: 0; max-width: none; margin: 24px 0; line-height: 1.7; border: 1px solid #48617a; border-radius: 12px; box-shadow: 0 16px 70px #0008; }
+.modal_inner h3 { padding-right: 75px; }
+.modal_inner p { line-height: 1.8; }
+.modal_inner button, .modal_inner input, .modal_inner select { font-family: inherit; }
+.modal_inner .nav-modal-close { position: absolute; top: 18px; right: 18px; padding: 4px 10px; font-size: 13px; border-radius: 5px; cursor: pointer; }
+.modal_inner fieldset[hidden] { display: none; }
+@media (max-width: 700px) { .icon[data-label] { width: 64px; } }

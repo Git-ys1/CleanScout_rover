@@ -1,12 +1,8 @@
 <template>
+  <WorkbenchShell current="index">
   <view class="dashboard">
     <view class="content">
-      <PhotoPanel :active="audioPanelActive" />
-      <view class="sensor-grid">
-        <YoloLivePanel />
-        <ThermalPanel />
-      </view>
-      <DeviceAudioPanel class="dashboard-audio" :active="audioPanelActive" :can-control="isAdmin" />
+      <view class="dashboard-intro"><view><text class="intro-kicker">工作空间 / 概况</text><text class="intro-title">设备概况</text><text class="intro-description">设备状态、导航与任务，集中在一处。</text></view><button class="sensor-toggle" @tap="showSensors = !showSensors">{{ showSensors ? '收起设备面板' : '视觉与传感器' }}</button></view>
       <view class="panel overview">
         <view class="heading"><text class="title">{{ deviceSummary?.name || deviceSummary?.deviceName || '清扫机器人' }}</text><text v-if="isDemo" class="demo">ⓘ 演示模式</text></view>
         <view class="overview-metrics">
@@ -16,7 +12,11 @@
         </view>
         <text class="note">{{ ageText(updateAt, now) }}{{ outdated ? ' · 数据可能已过期' : '' }}</text>
         <text v-if="isDemo" class="note">概况或控制链路包含演示数据，不代表真实设备状态。</text>
+        <!-- #ifdef H5 -->
+        <view class="heading" style="margin-top:16px"><text class="note">只读导航 · 模拟数据</text><button class="link" @tap="openNavigation">导航工作台 ›</button></view>
+        <!-- #endif -->
       </view>
+      <view v-show="showSensors" class="sensor-drawer"><PhotoPanel :active="audioPanelActive" /><view class="sensor-grid"><YoloLivePanel /><ThermalPanel /></view><DeviceAudioPanel class="dashboard-audio" :active="audioPanelActive" :can-control="isAdmin" /></view>
       <view v-for="item in alerts" :key="item.text" class="notice" :class="item.tone"><text>ⓘ {{ item.text }}</text></view>
       <view class="main-grid">
         <view class="panel">
@@ -90,14 +90,17 @@
     <H5TabBarFallback current="index" />
     <!-- #endif -->
   </view>
+  </WorkbenchShell>
 </template>
 <script setup>
+import WorkbenchShell from '../../components/WorkbenchShell.vue'
 import DeviceAudioPanel from '../../components/DeviceAudioPanel.vue'
 import PhotoPanel from '../../components/PhotoPanel.vue'
 import ThermalPanel from '../../components/ThermalPanel.vue'
 import YoloLivePanel from '../../components/YoloLivePanel.vue'
 import { useYoloLiveStore } from '../../stores/yoloLive.js'
 import { computed, reactive, ref, watch } from 'vue'
+const showSensors = ref(false)
 import { storeToRefs } from 'pinia'
 import { onHide, onShow } from '@dcloudio/uni-app'
 import H5TabBarFallback from '../../components/H5TabBarFallback.vue'
@@ -112,6 +115,9 @@ import { ensureLoggedIn } from '../../utils/auth-guard.js'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
+// #ifdef H5
+function openNavigation() { uni.navigateTo({ url: '/pages/navigation/index' }) }
+// #endif
 const deviceStore = useDeviceStore()
 const rosStore = useRosStore()
 const fansStore = useFansStore()
@@ -448,4 +454,7 @@ button::after { border: 0; }
 .group-toggle > text:last-child { font-size: 13px; color: #667085; text-align: right; }
 .group-content { padding-bottom: 16px; }
 @media (max-width: 700px) { .main-grid { grid-template-columns: minmax(0, 1fr); } .panel { padding: 16px; } .details { padding: 0 16px; } .overview-metrics { gap: 8px; } .value { font-size: 15px; } }
+
+.dashboard{min-height:100%;background:#f6f8fa;padding:32px;box-sizing:border-box}.dashboard .content{max-width:1180px;margin:0 auto;padding:0}.dashboard-intro{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:28px}.intro-kicker{display:block;font-size:11px;color:#84928f;margin-bottom:15px}.intro-title{display:block;font-size:27px;font-weight:600;letter-spacing:-.6px;color:#233d37}.intro-description{display:block;font-size:13px;color:#82918c;margin-top:8px}.sensor-toggle{font-size:12px;line-height:36px;padding:0 16px;margin:0;border:1px solid #dce5e1;border-radius:7px;background:white;color:#48665a}.sensor-toggle:after{border:0}.dashboard .panel{border:1px solid #e4eae7;border-radius:12px;box-shadow:none;background:white;padding:24px}.dashboard .overview{border-top:3px solid #28745e}.dashboard .overview-metrics{gap:20px;margin:22px 0}.dashboard .title{font-size:19px;font-weight:600}.dashboard .section-title{font-size:15px;font-weight:600}.sensor-drawer{margin:20px 0;padding:20px;border:1px solid #dce5e1;border-radius:10px;background:#fff}.dashboard .notice{border-radius:7px;font-size:12px}.dashboard .main-grid{gap:18px}.dashboard .outside{margin-top:26px}.dashboard .actions button{border-radius:7px}.dashboard .note{line-height:1.8;color:#7b8d84}
+@media(max-width:700px){.dashboard{padding:20px 14px}.dashboard-intro{gap:12px}.intro-title{font-size:23px}.intro-description{font-size:12px}.sensor-toggle{padding:0 10px;font-size:11px}.dashboard .panel{padding:18px}}
 </style>

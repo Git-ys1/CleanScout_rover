@@ -8,6 +8,7 @@ import {
   requestUpdateSystemConfig,
 } from '../api/admin.js'
 import { requestOpenClawStatus } from '../api/integrations.js'
+import { AUTH_TOKEN_STORAGE_KEY } from '../utils/constants.js'
 
 function getDefaultOpenClawStatus() {
   return {
@@ -68,10 +69,12 @@ export const useAdminStore = defineStore('admin', {
       }
     },
     async loadUsers() {
+      const owner = uni.getStorageSync(AUTH_TOKEN_STORAGE_KEY)
       this.loadingStates.users = true
 
       try {
         const users = await requestAdminUsers()
+        if (owner !== uni.getStorageSync(AUTH_TOKEN_STORAGE_KEY)) return []
         this.users = Array.isArray(users) ? users : []
         return this.users
       } finally {

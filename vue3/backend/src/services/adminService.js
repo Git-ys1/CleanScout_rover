@@ -1,208 +1,76 @@
 import bcrypt from 'bcrypt'
-import prismaPackage from '@prisma/client'
 import { prisma } from '../utils/prisma.js'
 import { createHttpError } from '../utils/response.js'
 
-const { Role } = prismaPackage
-
-const SALT_ROUNDS = 10
-
-function normalizeUsername(username) {
-  return String(username || '').trim()
+const fields = { id: true, username: true, role: true, isEnabled: true, createdAt: true, updatedAt: true }
+function role(value) {
+  if (!['user', 'admin'].includes(value)) throw createHttpError(400, '用户角色非法', 'ADMIN_USER_ROLE_INVALID')
+  return value
 }
-
-function normalizePassword(password) {
-  return String(password || '')
+function enabled(value) {
+  if (typeof value !== 'boolean') throw createHttpError(400, '启用状态必须为布尔值', 'ADMIN_USER_STATUS_INVALID')
+  return value
 }
-
-function normalizeRole(role) {
-  const normalizedRole = String(role || '').trim()
-
-  if (normalizedRole !== Role.user && normalizedRole !== Role.admin) {
-    throw createHttpError(400, '用户角色非法', 'ADMIN_USER_ROLE_INVALID')
+function password(value) {
+  if (typeof value !== 'string' || value.length < 6 || Buffer.byteLength(value, 'utf8') > 72) {
+    throw createHttpError(400, '密码至少 6 位，且不超过 72 个 UTF-8 字节', 'ADMIN_USER_PASSWORD_INVALID')
   }
-
-  return normalizedRole
+  return value
 }
-
-function sanitizeManagedUser(user) {
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role,
-    isEnabled: user.isEnabled,
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
-  }
-}
-
-async function countEnabledAdmins(excludeUserId) {
-  return prisma.user.count({
-    where: {
-      role: Role.admin,
-      isEnabled: true,
-      ...(excludeUserId ? { id: { not: excludeUserId } } : {}),
-    },
-  })
-}
-
-async function getManagedUserById(userId) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-  })
-
-  if (!user) {
-    throw createHttpError(404, '目标用户不存在', 'ADMIN_USER_NOT_FOUND')
-  }
-
+async function target(tx, id) {
+  const user = await tx.user.findUnique({ where: { id } })
+  if (!user) throw createHttpError(404, '目标用户不存在', 'ADMIN_USER_NOT_FOUND')
   return user
 }
-
-export async function listManagedUsers() {
-  const users = await prisma.user.findMany({
-    orderBy: [{ role: 'desc' }, { createdAt: 'desc' }],
-    select: {
-      id: true,
-      username: true,
-      role: true,
-      isEnabled: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  })
-
-  return users.map(sanitizeManagedUser)
+async function keepAdmin(tx, user, next) {
+  if (user.role === 'admin' && user.isEnabled && (!next.isEnabled || next.role !== 'admin')) {
+    if (!await tx.user.count({ where: { role: 'admin', isEnabled: true, id: { not: user.id } } })) {
+      throw createHttpError(409, '必须至少保留一个启用中的管理员', 'ADMIN_LAST_ADMIN_REQUIRED')
+    }
+  }
 }
-
-export async function createManagedUser({ username, password, role, isEnabled = true }) {
-  const normalizedUsername = normalizeUsername(username)
-  const normalizedPassword = normalizePassword(password)
-  const normalizedRole = normalizeRole(role)
-
-  if (!normalizedUsername) {
-    throw createHttpError(400, '用户名不能为空', 'ADMIN_USER_USERNAME_REQUIRED')
+export const listManagedUsers = () => prisma.user.findMany({ orderBy: [{ role: 'asc' }, { createdAt: 'desc' }], select: fields })
+export async function createManagedUser({ username, password: secret, role: userRole = 'user', isEnabled = true }) {
+  const name = typeof username === 'string' ? username.trim() : ''
+  if (!/^[\p{L}\p{N}_@.-]{2,40}$/u.test(name)) throw createHttpError(400, '账号需为 2–40 位文字、数字或 _ @ . -', 'ADMIN_USER_USERNAME_INVALID')
+  const data = { username: name, role: role(userRole), isEnabled: enabled(isEnabled), passwordHash: await bcrypt.hash(password(secret), 10) }
+  try { return await prisma.user.create({ data, select: fields }) }
+  catch (error) {
+    if (error.code === 'P2002') throw createHttpError(409, '用户名已存在', 'ADMIN_USER_USERNAME_EXISTS')
+    throw error
   }
-
-  if (normalizedPassword.length < 6) {
-    throw createHttpError(400, '密码长度不能少于 6 位', 'ADMIN_USER_PASSWORD_TOO_SHORT')
-  }
-
-  const existingUser = await prisma.user.findUnique({
-    where: { username: normalizedUsername },
-  })
-
-  if (existingUser) {
-    throw createHttpError(409, '用户名已存在', 'ADMIN_USER_USERNAME_EXISTS')
-  }
-
-  const passwordHash = await bcrypt.hash(normalizedPassword, SALT_ROUNDS)
-
-  const user = await prisma.user.create({
-    data: {
-      username: normalizedUsername,
-      passwordHash,
-      role: normalizedRole,
-      isEnabled: Boolean(isEnabled),
-    },
-    select: {
-      id: true,
-      username: true,
-      role: true,
-      isEnabled: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  })
-
-  return sanitizeManagedUser(user)
 }
-
-export async function updateManagedUser(userId, payload, actor) {
-  const user = await getManagedUserById(userId)
+export async function updateManagedUser(id, payload, actor) {
   const data = {}
-
-  if (payload.password !== undefined) {
-    const normalizedPassword = normalizePassword(payload.password)
-
-    if (normalizedPassword.length < 6) {
-      throw createHttpError(400, '密码长度不能少于 6 位', 'ADMIN_USER_PASSWORD_TOO_SHORT')
+  if (payload.password !== undefined) data.passwordHash = await bcrypt.hash(password(payload.password), 10)
+  if (payload.role !== undefined) data.role = role(payload.role)
+  if (payload.isEnabled !== undefined) data.isEnabled = enabled(payload.isEnabled)
+  if (!Object.keys(data).length) throw createHttpError(400, '未提供可更新字段', 'ADMIN_USER_PATCH_EMPTY')
+  return prisma.$transaction(async tx => {
+    const user = await target(tx, id), next = { ...user, ...data }
+    if (id === actor.id && (!next.isEnabled || next.role !== 'admin')) {
+      throw createHttpError(409, '不能停用或降级自己的管理员账号', 'ADMIN_SELF_CHANGE_FORBIDDEN')
     }
-
-    data.passwordHash = await bcrypt.hash(normalizedPassword, SALT_ROUNDS)
-  }
-
-  if (payload.role !== undefined) {
-    data.role = normalizeRole(payload.role)
-  }
-
-  if (payload.isEnabled !== undefined) {
-    data.isEnabled = Boolean(payload.isEnabled)
-  }
-
-  if (!Object.keys(data).length) {
-    throw createHttpError(400, '未提供可更新字段', 'ADMIN_USER_PATCH_EMPTY')
-  }
-
-  const nextRole = data.role ?? user.role
-  const nextIsEnabled = data.isEnabled ?? user.isEnabled
-
-  if (user.role === Role.admin && (!nextIsEnabled || nextRole !== Role.admin)) {
-    const remainingEnabledAdmins = await countEnabledAdmins(user.id)
-
-    if (remainingEnabledAdmins === 0) {
-      throw createHttpError(409, '必须至少保留一个启用中的管理员', 'ADMIN_LAST_ADMIN_REQUIRED')
-    }
-  }
-
-  const updatedUser = await prisma.user.update({
-    where: { id: userId },
-    data,
-    select: {
-      id: true,
-      username: true,
-      role: true,
-      isEnabled: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+    await keepAdmin(tx, user, next)
+    return tx.user.update({ where: { id }, data: { ...data, authVersion: { increment: 1 } }, select: fields })
   })
-
-  return sanitizeManagedUser(updatedUser)
 }
-
-export async function deleteManagedUser(userId, actor) {
-  if (userId === actor.id) {
-    throw createHttpError(409, '管理员不能删除自己', 'ADMIN_SELF_DELETE_FORBIDDEN')
-  }
-
-  const user = await getManagedUserById(userId)
-
-  if (user.role === Role.admin) {
-    const remainingEnabledAdmins = await countEnabledAdmins(user.id)
-
-    if (remainingEnabledAdmins === 0) {
-      throw createHttpError(409, '必须至少保留一个启用中的管理员', 'ADMIN_LAST_ADMIN_REQUIRED')
-    }
-  }
-
-  await prisma.user.delete({
-    where: { id: userId },
+export async function deleteManagedUser(id, actor) {
+  if (id === actor.id) throw createHttpError(409, '管理员不能删除自己', 'ADMIN_SELF_DELETE_FORBIDDEN')
+  const result = await prisma.$transaction(async tx => {
+    const user = await target(tx, id)
+    await keepAdmin(tx, user, { isEnabled: false })
+    await tx.user.delete({ where: { id } })
+    return { deletedUserId: id }
   })
-
-  return { deletedUserId: userId }
+  if (process.env.LOCAL_TEXT_AGENT === 'true' || process.env.LOCAL_AGENT_DB) {
+    const { agentHub } = await import('../agentLocal/hub.js')
+    agentHub.purge(id)
+  }
+  return result
 }
-
 export async function executeAdminCommand(command, user) {
   const normalizedCommand = String(command || '').trim()
-
-  if (!normalizedCommand) {
-    throw createHttpError(400, '管理员命令不能为空', 'ADMIN_COMMAND_REQUIRED')
-  }
-
-  return {
-    command: normalizedCommand,
-    accepted: true,
-    result: `Mock command "${normalizedCommand}" accepted by ${user.username}.`,
-    executedAt: new Date().toISOString(),
-  }
+  if (!normalizedCommand) throw createHttpError(400, '管理员命令不能为空', 'ADMIN_COMMAND_REQUIRED')
+  return { command: normalizedCommand, accepted: true, result: `Mock command "${normalizedCommand}" accepted by ${user.username}.`, executedAt: new Date().toISOString() }
 }

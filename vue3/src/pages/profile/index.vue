@@ -1,4 +1,5 @@
 <template>
+  <WorkbenchShell current="profile">
   <view class="account-page">
     <view class="account-content">
       <view class="account-header">
@@ -24,8 +25,10 @@
     <H5TabBarFallback current="profile" />
     <!-- #endif -->
   </view>
+  </WorkbenchShell>
 </template>
 <script setup>
+import WorkbenchShell from '../../components/WorkbenchShell.vue'
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { onShow } from '@dcloudio/uni-app'

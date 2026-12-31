@@ -64,7 +64,7 @@ export async function getChatStatus() {
     return { mode, activeTransport: mode, fallback: false, status: config.key ? 'ready' : 'error',
       model: config.model, apiMode: 'chat', chatTimeoutMs: config.timeoutMs,
       message: config.key ? 'Agnes 图片理解与文字对话；内容将发送至云端模型。' : '服务端未配置 AGNES_API_KEY',
-      displayStreaming: 'none', realtimeStreaming: false }
+      displayStreaming: 'sse', realtimeStreaming: true }
   }
   if (mode === 'orangepi') return getOrangePiAgentStatus()
   if (mode === 'mock') return { mode, activeTransport: mode, status: 'ready', fallback: false, message: '模拟模式：不会调用模型或理解图片。' }
@@ -117,10 +117,10 @@ async function modelMessages(userId, history, current, file) {
   return messages.reverse()
 }
 
-async function generate(userId, history, current, file) {
+async function generate(userId, history, current, file, options = {}) {
   const mode = getChatMode()
   if (mode === 'agnes') {
-    return { replyText: await callAgnes(await modelMessages(userId, history, current, file)),
+    return { replyText: await callAgnes(await modelMessages(userId, history, current, file), options),
       transport: { ...(await getChatStatus()), status: 'healthy' } }
   }
   if (mode === 'orangepi') {
@@ -159,7 +159,8 @@ async function inUserQueue(userId, action) {
   try { return await next } finally { if (userQueues.get(userId) === next) userQueues.delete(userId) }
 }
 
-async function sendTurn(userId, content, file, requestedId) {
+async function sendTurn(userId, content, file, requestedId, options = {}) {
+  const checkAborted = () => { if (options.signal?.aborted) throw createHttpError(499, '已停止等待回复', 'CHAT_CANCELLED') }
   const normalizedContent = String(content || '').trim()
   if (!normalizedContent && !file) throw createHttpError(400, '消息内容不能为空', 'CHAT_CONTENT_REQUIRED')
   if (normalizedContent.length > 12000) throw createHttpError(400, '消息不能超过 12000 字', 'CHAT_CONTENT_TOO_LONG')
@@ -179,6 +180,7 @@ async function sendTurn(userId, content, file, requestedId) {
   const fingerprint = createHash('sha256').update(JSON.stringify([normalizedContent, detected?.mimeType || '', file?.originalname || '']))
     .update(file?.buffer || '').digest('hex')
   return inUserQueue(userId, async () => {
+    checkAborted()
     const key = { userId_requestId: { userId, requestId } }
     const claim = randomUUID()
     let record = await prisma.chatRequest.findUnique({ where: key })
@@ -204,7 +206,9 @@ async function sendTurn(userId, content, file, requestedId) {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 24 })).reverse()
       const current = { role: 'user', type: file ? 'image' : 'text',
         content: normalizedContent || '请描述图片的内容。', mimeType: detected?.mimeType || null }
-      const result = await generate(userId, history, current, file)
+      options.onStatus?.(await getChatStatus())
+      const result = await generate(userId, history, current, file, options)
+      checkAborted()
       if (file) {
         const name = `${Date.now()}-${randomUUID()}${detected.extension}`
         current.imageUrl = `/uploads/chat/${name}`
@@ -233,6 +237,12 @@ async function sendTurn(userId, content, file, requestedId) {
         })
       }
       return await prisma.$transaction(async (tx) => {
+        checkAborted()
+        const user = await tx.user.findUnique({ where: { id: userId }, select: { isEnabled: true, authVersion: true } })
+        if (!user?.isEnabled) throw createHttpError(403, '账号已停用或删除', 'AUTH_USER_DISABLED')
+        if (options.authVersion !== undefined && options.authVersion !== user.authVersion) {
+          throw createHttpError(401, '账号权限或密码已更新，请重新登录', 'AUTH_SESSION_REVOKED')
+        }
         // A stale worker must not commit after another process reclaimed its request.
         const owned = await tx.chatRequest.updateMany({ where: { id: record.id, claim, status: 'processing' },
           data: { status: 'succeeded' } })
@@ -257,3 +267,4 @@ async function sendTurn(userId, content, file, requestedId) {
 
 export const sendChatMessage = (userId, content, requestId) => sendTurn(userId, content, null, requestId)
 export const sendChatImage = (userId, file, content, requestId) => sendTurn(userId, content, file, requestId)
+export const streamChatTurn = (userId, content, file, requestId, options) => sendTurn(userId, content, file, requestId, options)

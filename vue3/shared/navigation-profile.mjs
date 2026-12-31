@@ -1,0 +1,36 @@
+// Selected display settings from the user's my.rviz. No map, recording, desktop state or control tools.
+export const profile = {
+  id: 'my-rviz-v1', name: 'my.rviz',
+  sourceSha256: '96b2695947cc56177e089118d4f01d730d9a2be7fbb5d86b0298dbf672fc74eb',
+  storageKey: 'cleanscout-v3-nav-my-rviz-v1',
+  fixedFrame: 'map', background: '#303030',
+  // Preserve the XY focal point; Orbit perspective/yaw have no equivalent in the 2D upstream view.
+  view: { center: { x: 1.989839792251587, y: 1.2547482252120972 }, scale: 65 },
+  differences: [
+    '已迁入 9 个显示图层；粒子云和双代价地图目前使用合成数据。',
+    '激光保留 0.08 米方点，暂用配置中的白色；原版二维图层不支持强度彩虹色。',
+    '保留视角的平面中心；三维 Orbit、透视缩放和桌面面板布局不适用于二维网页。',
+    '网格采用 1 米间距与近似半透明灰色；路径保留原版 2 像素线宽，粒子箭头长度约 0.3 米。',
+    '初始位姿、目标和点击点工具未启用，当前配置只影响显示。',
+  ],
+  layers: [
+    { id: 'grid_default', type: 'grid', label: '米制网格', color: '#a0a0a4', visible: true,
+      settings: { size: 1, thickness: 1, colour: '#68686a', colour_sub: '#68686a', autoscale: 'Off', subdivisions: 1, frame: '' } },
+    { id: 'map_default', type: 'map', label: '地图', color: '#b6c8d7', visible: true,
+      settings: { topic: '/map', opacity: 0.7, colour_scheme: 0, throttle: 1000, use_timestamp: false } },
+    { id: 'scan_default', type: 'scan', label: '激光扫描', color: '#ffffff', visible: true,
+      settings: { topic: '/scan', opacity: 1, thickness: 0.08, color: '#ffffff', throttle: 100 } },
+    { id: 'particle_cloud', type: 'posearray', label: '定位粒子云', color: '#ff1900', visible: true,
+      settings: { topic: '/particlecloud', scale: 0.6, color: '#ff1900', throttle: 100 } },
+    { id: 'global_path', type: 'path', label: '全局路径', color: '#19ff00', visible: true,
+      settings: { topic: '/move_base/TebLocalPlannerROS/global_plan', opacity: 1, color: '#19ff00', throttle: 100 } },
+    { id: 'local_path', type: 'path', label: '局部路径', color: '#19ff00', visible: true,
+      settings: { topic: '/move_base/TebLocalPlannerROS/local_plan', opacity: 1, color: '#19ff00', throttle: 100 } },
+    { id: 'tf_default', type: 'tf', label: 'TF 坐标系', color: '#e4ca79', visible: true,
+      settings: { show_names: true, show_axes: true, show_lines: true, scale: 1, frame_visibility: {} } },
+    { id: 'local_costmap', type: 'map', label: '局部代价地图', color: '#b6c8d7', visible: true,
+      settings: { topic: '/move_base/local_costmap/costmap', opacity: 0.7, colour_scheme: 0, throttle: 500, use_timestamp: false } },
+    { id: 'global_costmap', type: 'map', label: '全局代价地图', color: '#b6c8d7', visible: true,
+      settings: { topic: '/move_base/global_costmap/costmap', opacity: 0.7, colour_scheme: 0, throttle: 1000, use_timestamp: false } },
+  ],
+}
