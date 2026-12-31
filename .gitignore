@@ -32,15 +32,15 @@ __pycache__/
 *.pyc
 
 # Catkin generated artifacts
-Raspberrypi/catkin_ws/build/
-Raspberrypi/catkin_ws/devel/
-Raspberrypi/catkin_ws/.catkin_workspace
-Raspberrypi/catkin_ws/frames.gv
-Raspberrypi/catkin_ws/frames.pdf
+OrangePi/catkin_ws/build/
+OrangePi/catkin_ws/devel/
+OrangePi/catkin_ws/.catkin_workspace
+OrangePi/catkin_ws/frames.gv
+OrangePi/catkin_ws/frames.pdf
 
 # Local dependency clones kept outside catkin's source space.
-Raspberrypi/catkin_ws/csm/
-Raspberrypi/catkin_ws/move_base_flex/
+OrangePi/catkin_ws/csm/
+OrangePi/catkin_ws/move_base_flex/
 
 # Local large/reference packages and generated artifacts that are not published.
 *.img.xz

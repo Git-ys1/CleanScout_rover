@@ -1,5 +1,7 @@
 # 历史与本机资料
 
+[Raspberrypi](Raspberrypi/README.md) 保存树莓派旧资料。现用 [ROS 工作区](../OrangePi/catkin_ws/) 在 OrangePi 下。
+
 当前开发入口见[项目首页](../README.md)。这些工程用于追溯、比对或回滚，旧脚本中有历史机型、路径与串口配置，不能直接作为现车操作指令。
 
 | 目录 | 内容 |

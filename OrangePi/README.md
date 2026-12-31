@@ -1,6 +1,6 @@
 # OrangePi
 
-OrangePi 是 CleanScout_rover 的边缘 AI 开发板目录，当前硬件为 Orange Pi 5 Max 8GB / RK3588 / Ubuntu 20.04.6。它和 `Raspberrypi/` 同属上位边缘计算层，但当前职责不同：本目录先冻结 RK3588 NPU、RKNN、YOLO11 和 USB 摄像头实时检测基线，并从 C-5.0.1 开始建立不接 ROS 的机械臂视觉追踪原型。
+Orange Pi 5 Max 8GB / RK3588 / Ubuntu 20.04.6 是当前单板主机。ROS Noetic 维护入口：[catkin_ws](catkin_ws/README.md) · [日常指令](指令合集.txt) · [导航记录](docs/README.md)。部署时将 catkin_ws 的内容同步到板端 ~/cleanscout_rover，保留 ~/.ros/cleanscout 下的点位。旧树莓派资料在 [archive/Raspberrypi](../archive/Raspberrypi/README.md)。下方为边缘 AI 与机械臂历史基线。
 
 ## C-6.0.0 开发入口
 

@@ -1,6 +1,4 @@
 # Keep board-side shell scripts executable-friendly on Linux.
 OrangePi/**/*.sh text eol=lf
-Raspberrypi/catkin_ws/*.sh text eol=lf
-Raspberrypi/catkin_ws/tools/*.sh text eol=lf
-Raspberrypi/catkin_ws/src/csrpi_base_bridge/scripts/*.py text eol=lf
-Raspberrypi/catkin_ws/src/csrpi_edge_relay/scripts/*.py text eol=lf
+OrangePi/catkin_ws/src/csrpi_base_bridge/scripts/*.py text eol=lf
+OrangePi/catkin_ws/src/csrpi_edge_relay/scripts/*.py text eol=lf
