@@ -44,19 +44,27 @@
     <param name="resample_interval" value="1"/>
   </group>
   <!-- Supervised 360-degree A3 test only. Keep legacy and preview profiles unchanged. -->
-  <!-- C-6.0.6: prefer clearance globally, leave tight manoeuvres to TEB. -->
+  <!-- C-6.0.7 trial 4: preserve interpolated yaw and avoid unnecessary detours. -->
   <param if="$(arg reverse_live)" name="move_base/GlobalPlanner/orientation_mode" value="2"/>
+  <param if="$(arg reverse_live)" name="move_base/GlobalPlanner/cost_factor" value="1.0"/>
   <!-- No explicit plugins: costmap_2d migrates the legacy parent keys at startup. -->
   <group if="$(arg reverse_live)" ns="move_base/global_costmap">
     <param name="inflation_radius" value="0.60"/>
     <param name="cost_scaling_factor" value="4.5"/>
   </group>
   <group if="$(arg reverse_live)" ns="move_base/TebLocalPlannerROS">
-    <param name="global_plan_overwrite_orientation" value="true"/>
+    <param name="global_plan_overwrite_orientation" value="false"/>
+    <param name="max_global_plan_lookahead_dist" value="0.68"/>
+    <param name="dt_ref" value="0.36"/>
+    <param name="max_vel_x" value="0.20"/>
+    <param name="max_vel_theta" value="0.25"/>
+    <param name="weight_acc_lim_theta" value="4.0"/>
+    <param name="weight_max_vel_theta" value="6.0"/>
     <param name="force_reinit_new_goal_dist" value="0.08"/>
     <param name="penalty_epsilon" value="0.01"/>
     <param name="allow_init_with_backwards_motion" value="false"/>
-    <param name="weight_kinematics_forward_drive" value="0.0"/>
+    <param name="weight_kinematics_nh" value="0.0"/>
+    <param name="weight_kinematics_forward_drive" value="10.0"/>
     <!-- Follow samples of the current global plan, not fixed intermediate goals. -->
     <param name="inflation_dist" value="0.32"/>
     <param name="weight_inflation" value="1.0"/>
