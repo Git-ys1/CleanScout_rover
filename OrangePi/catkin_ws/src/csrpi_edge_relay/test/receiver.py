@@ -70,7 +70,8 @@ class Receiver:
                 ws.send(json.dumps(dict(op='hello_ack',accepted=False)))
                 return ws.close(1008)
             stream = str(uuid.UUID(hello['streamId']))
-            check(hello['capabilities']==['odom','scan_summary','navigation_readonly_v1'])
+            legacy = ['odom','scan_summary','navigation_readonly_v1']
+            check(hello['capabilities'] in (legacy, legacy+['navigation_catalog_v1']))
             with self.lock:
                 self.active, self.seq, self.map_id = stream, {}, None
             ack = dict(op='hello_ack',deviceId=self.device,accepted=True)

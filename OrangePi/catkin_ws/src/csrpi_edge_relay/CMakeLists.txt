@@ -20,3 +20,5 @@ catkin_install_python(PROGRAMS
 install(DIRECTORY launch/
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch
 )
+install(FILES scripts/nav_contract.py scripts/nav_control.py scripts/ros_control.py
+        DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})

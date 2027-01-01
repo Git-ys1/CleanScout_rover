@@ -23,6 +23,7 @@
         name="drive_guard" output="screen" required="true">
     <param name="mode" value="$(arg mode)"/>
     <param name="guarded_reverse" value="$(arg reverse_live)" type="bool"/>
+    <param name="remote_nav" value="$(eval arg('reverse_live') and arg('edge') == 'lan_auto')" type="bool"/>
   </node>
   <include file="$(find clbrobot)/launch/cleanscout_local.launch">
     <arg name="mode" value="$(arg mode)"/>
@@ -85,9 +86,9 @@
     </include>
   </group>
   <!-- Edge can command only in mapping mode, never competing with move_base. -->
-  <node if="$(eval arg('edge') == 'lan_readonly' and arg('mode') == 'nav')"
+  <node if="$(eval arg('edge') in ['lan_readonly', 'lan_auto'] and arg('mode') == 'nav')"
         pkg="csrpi_edge_relay" type="lan_readonly.py" name="edge_lan_readonly" output="screen"
-        required="false" respawn="false"/>
+        args="--resident $(arg edge)" required="false" respawn="false"/>
   <group if="$(eval arg('edge') in ['telemetry', 'manual'])">
     <arg name="manual" value="$(eval arg('edge') == 'manual' and arg('mode') == 'mapping')"/>
     <include file="$(find csrpi_edge_relay)/launch/edge_relay.launch">

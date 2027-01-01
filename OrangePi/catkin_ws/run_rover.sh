@@ -9,7 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/tools/prepare_ros.sh"
 python3 tests/check_stationary.py --ports
 drive=false
 if [[ "${2:-}" == --drive ]]; then
-  [[ "${EDGE_MODE:-off}" == off || ( "${EDGE_MODE:-off}" == lan_readonly && "$1" == nav ) ]] || { echo "Disable control Edge for local drive" >&2; exit 2; }
+  [[ "${EDGE_MODE:-off}" == off || ( "${EDGE_MODE:-off}" =~ ^lan_(auto|readonly)$ && "$1" == nav ) ]] || { echo "Disable control Edge for local drive" >&2; exit 2; }
   if [[ "$1" == nav && -z "${MAP_FILE:-}" ]]; then
     echo "Explicit MAP_FILE required for live navigation" >&2; exit 2
   fi
@@ -22,11 +22,10 @@ if [[ -n "${RVIZ_CONFIG:-}" ]]; then
 fi
 case "${EDGE_MODE:-off}" in
   off) ;;
-  lan_readonly)
+  lan_readonly|lan_auto)
     unset EDGE_DEVICE_TOKEN
-    [[ "$1" == nav && -n "${EDGE_LAN_URL:-}" && -n "${EDGE_DEVICE_ID:-}" && -z "${EDGE_FALLBACK_URL:-}" ]] || { echo "Missing LAN settings or forbidden fallback" >&2; exit 2; }
-    python3 src/csrpi_edge_relay/scripts/lan_readonly.py --check
-    args+=(edge:=lan_readonly)
+    [[ "$1" == nav ]] || exit 2
+    args+=(edge:="$EDGE_MODE")
     ;;
   telemetry|manual)
     [[ "$EDGE_MODE" != manual || "$1" == mapping ]] || { echo "No manual control during nav" >&2; exit 2; }

@@ -2,10 +2,12 @@
 """Single-board low-speed session. A moving sensor fault requires a restart."""
 import math
 import time
+from threading import RLock
 
 import rospy
 import tf2_ros
-from actionlib_msgs.msg import GoalID
+from actionlib_msgs.msg import GoalID, GoalStatusArray
+from move_base_msgs.msg import MoveBaseActionGoal, MoveBaseActionResult
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
@@ -145,6 +147,13 @@ def cancel_after(reason):
 
 
 class DriveGuard:
+    # Local and remote goals share one physical gate. The watchdog runs here,
+    # not in the process which owns the socket.
+    lock = RLock()
+    remote_id = None
+    remote_due = 0.
+    local_until = 0.
+
     def __init__(self):
         mode = rospy.get_param('~mode')
         if mode not in ('nav', 'mapping'):
@@ -174,6 +183,17 @@ class DriveGuard:
             rospy.Subscriber('/initialpose', PoseWithCovarianceStamped, self.locate, queue_size=1)
             rospy.Subscriber('/drive/goal', PoseStamped, self.goal, queue_size=1)
             self.cancel_service = rospy.Service('/drive/cancel', Trigger, self.cancel_goal)
+            if self.reverse and rospy.get_param('~remote_nav',False) is True:
+                self.action = rospy.Publisher('/move_base/goal',MoveBaseActionGoal,queue_size=1)
+                self.seed = rospy.Publisher('/initialpose',PoseWithCovarianceStamped,queue_size=1)
+                for topic,cls,cb in (
+                        ('/drive/edge_goal',MoveBaseActionGoal,self.remote_goal),
+                        ('/drive/edge_pose',PoseWithCovarianceStamped,self.remote_pose),
+                        ('/drive/edge_keep',GoalID,self.remote_keep),
+                        ('/move_base/result',MoveBaseActionResult,self.remote_result)):
+                    rospy.Subscriber(topic,cls,cb,queue_size=4)
+                rospy.Subscriber('/move_base/status',GoalStatusArray,self.receive,
+                                 callback_args='/move_base/status',queue_size=1)
         rospy.Subscriber('/drive/stop', Bool, self.stop, queue_size=1)
         rospy.on_shutdown(self.halt)
 
@@ -226,11 +246,61 @@ class DriveGuard:
         return coverage_reason(history, cmd) if history else reason
 
     def halt(self):
-        self.armed = False
-        self.blocked_since = None
-        self.out.publish(Twist())
-        if self.nav:
-            self.cancel.publish(GoalID())
+        with self.lock:
+            key,self.remote_id = self.remote_id,None
+            self.armed = False
+            self.blocked_since = None
+            self.out.publish(Twist())
+            if self.nav:
+                self.cancel.publish(GoalID(id=key or ''))
+
+    def remote_ready(self,msg):
+        now=time.monotonic()
+        stamp,status=self.data.get('/move_base/status',(0.,None))
+        return ((msg._connection_header or {}).get('callerid')=='/edge_lan_readonly'
+                and not self.remote_id and now>self.local_until and status is not None
+                and now-stamp<.65 and now-self.last_motion>.65
+                and not any(s.status in (0,1,6,7) for s in status.status_list)
+                and 0 <= (rospy.Time.now()-msg.header.stamp).to_sec() < .35
+                and all(k in self.data and now-self.data[k][0]<.35 for k in
+                        ('/scan','/odom','/rf1/vel','/rf1/pwm','/drive/limited'))
+                and self.data['/drive/limited'][1]==Twist()
+                and all(len(self.data[k][1].data)>=4 and not any(self.data[k][1].data)
+                        for k in ('/rf1/vel','/rf1/pwm')))
+
+    def remote_goal(self,msg):
+        with self.lock:
+            target=msg.goal.target_pose
+            if (not msg.goal_id.id.startswith('edge-') or not self.remote_ready(msg)
+                    or not self.can_forward(target) or not self.action.get_num_connections()):
+                return
+            self.remote_id=msg.goal_id.id
+            self.remote_due=time.monotonic()+.8
+            self.action.publish(msg)
+            self.armed=True
+
+    def remote_pose(self,msg):
+        with self.lock:
+            if self.remote_ready(msg) and msg.header.frame_id=='map' and self.seed.get_num_connections()>=2:
+                self.local_until=time.monotonic()+1.
+                self.seed.publish(msg)
+
+    def remote_keep(self,msg):
+        with self.lock:
+            if (not self.remote_id or msg.id!=self.remote_id or
+                    (msg._connection_header or {}).get('callerid')!='/edge_lan_readonly'):
+                return
+            if msg.stamp==rospy.Time() or time.monotonic()>=self.remote_due:
+                self.halt()
+            elif 0 <= (rospy.Time.now()-msg.stamp).to_sec() < .35:
+                self.remote_due=time.monotonic()+.8
+
+    def remote_result(self,msg):
+        with self.lock:
+            if self.remote_id and self.remote_id==msg.status.goal_id.id:
+                self.armed=False
+                self.remote_id=None
+                self.out.publish(Twist())
 
     def cancel_goal(self, _request):
         self.halt()
@@ -242,19 +312,27 @@ class DriveGuard:
             rospy.signal_shutdown('operator stop')
 
     def locate(self, msg):
-        self.halt()
-        self.initial = time.monotonic() if msg.header.frame_id == 'map' else None
+        with self.lock:
+            self.halt()
+            self.initial = time.monotonic() if msg.header.frame_id == 'map' else None
         rospy.loginfo('Pose reset; check scan alignment, then select a NEW goal')
 
-    def goal(self, msg):
+    def can_forward(self, msg):
         if (self.initial is None or msg.header.frame_id != 'map' or
                 self.data.get('/amcl_pose', (0.,))[0] < self.initial or
                 time.monotonic() - self.initial < 1 or not self.healthy() or
                 not self.forward.get_num_connections()):
             rospy.logwarn('Goal rejected: set 2D Pose Estimate, wait for AMCL and live sensors')
-            return
-        self.forward.publish(msg)
-        self.armed = True
+            return False
+        return True
+
+    def goal(self,msg):
+        with self.lock:
+            if self.remote_id or not self.can_forward(msg):
+                return
+            self.local_until=time.monotonic()+.65
+            self.forward.publish(msg)
+            self.armed=True
 
     def healthy(self):
         now = time.monotonic()
@@ -304,7 +382,11 @@ class DriveGuard:
             elif self.armed or now - self.last_motion < 1.:
                 self.halt()
                 raise RuntimeError('drive feedback unavailable; stopped, restart required')
-            self.out.publish(cmd)
+            with self.lock:
+                if self.remote_id and time.monotonic()>=self.remote_due:
+                    self.halt()
+                else:
+                    self.out.publish(cmd if self.armed or not self.nav else Twist())
             time.sleep(.025)
 
 

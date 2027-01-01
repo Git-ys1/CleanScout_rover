@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""One read-only LAN connection. ROS callbacks never serialize or wait for network I/O."""
+"""Legacy read-only telemetry plus optional signed, guard-mediated navigation."""
 import ipaddress
 import json
 import math
 import os
 from pathlib import Path
 import re
+import random
 import select
 import socket
 import stat
 import sys
 from collections import Counter, deque
-from threading import Lock
+from threading import Event, Lock
 import time
 import uuid
 
@@ -20,6 +21,9 @@ _deps = Path.home()/'.local/share/cleanscout/edge-v1'
 if _deps.is_dir():
     sys.path.insert(0, str(_deps))
 import websocket
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nav_contract
+import nav_control
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_CELLS = 1024 * 1024
@@ -184,6 +188,10 @@ class Relay:
         self.static, self.links, self.points = (), {}, []
         self.next_due = Counter()
         self.nav = False
+        self.resident = None
+        self.last_peer = self.next_ping = time.monotonic()
+        self.command_catalog = None
+        self.driver = self.control = None
         self.digest_time = self.heartbeat = self.summary = 0
         self.generation = -1
         self.requests = deque(maxlen=128)
@@ -197,9 +205,22 @@ class Relay:
         self.sent[frame.get('topic', frame['op'])] += 1
 
     def handshake(self, token):
+        caps = ['odom', 'scan_summary', 'navigation_readonly_v1']
+        key = None
+        if self.resident=='lan_auto' and self.driver and self.driver.bound():
+            try:
+                key = nav_control.control_key()
+            except (OSError,ValueError):
+                pass
+            if key and token!=key.hex():
+                caps.append('navigation_control_v1')
+            else:
+                key=None
+        if self.resident:
+            caps.append('navigation_catalog_v1')
         self.send(dict(self.identity, op='hello', token=token, transport='edge-relay',
                        topics=dict(odom='/odom', scan='/scan'),
-                       capabilities=['odom', 'scan_summary', 'navigation_readonly_v1']))
+                       capabilities=caps))
         ack = self.read()
         if (ack.get('op') != 'hello_ack' or ack.get('accepted') is not True
                 or ack.get('deviceId') != self.identity['deviceId']):
@@ -207,11 +228,19 @@ class Relay:
         self.nav = (type(ack.get('navVersion')) is int and ack.get('navMode') == 'readonly'
                     and all(ack.get(k) == v for k,v in self.identity.items()))
         self.ws.settimeout(2)
+        if (self.nav and key and type(ack.get('controlVersion')) is int
+                and ack['controlVersion']==1 and ack.get('controlMode')=='leased'):
+            self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
+            device=self.identity['deviceId']
+            ch=nav_control.Channel(key,device,self.identity['streamId'])
+            self.control=nav_control.Control(self.root/('edge-'+device+'.sqlite'),ch,self.driver,self.send)
+            return 'NAV_V1_LEASED'
         return 'NAV_V1_READONLY' if self.nav else 'NAV_PROTOCOL_UNSUPPORTED'
 
     def read(self):
         opcode, raw = self.ws.recv_data(control_frame=True)
         if opcode in (websocket.ABNF.OPCODE_PING, websocket.ABNF.OPCODE_PONG):
+            self.last_peer = time.monotonic()
             return {}
         if opcode == websocket.ABNF.OPCODE_TEXT and isinstance(raw, bytes):
             raw = raw.decode('utf8')
@@ -285,6 +314,21 @@ class Relay:
             self.emit('nav_snapshot_done', request, ok=not missing, missing=missing)
 
     def request(self, frame):
+        if frame.get('op')=='control_signed':
+            if self.control:
+                current=self.generation==self.feed.generation
+                if not current:
+                    self.control.stop()
+                self.control.receive(frame,self.grid if current else None)
+            return
+        if self.resident and self.nav and frame.get('op') == 'control_request':
+            if (frame.get('deviceId') == self.identity['deviceId']
+                    and frame.get('streamId') == self.identity['streamId']
+                    and isinstance(frame.get('requestId'), str)
+                    and re.fullmatch(nav_contract.IDENT['pattern'], frame['requestId'])):
+                self.error('READ_ONLY' if self.resident=='lan_readonly' else 'CONTROL_NOT_NEGOTIATED',
+                           frame['requestId'])
+            return
         if not self.nav or frame.get('op') != 'nav_snapshot_request':
             return
         if (type(frame.get('navVersion')) is not int or
@@ -380,7 +424,19 @@ class Relay:
             elif k == '/tf' and not self.linked(now):
                 reason = 'NAV_TF_UNAVAILABLE'
             topics.append(dict(topic=k, type=kind, available=not reason, reason=reason))
-        catalog = dict(fixedFrame='map', topics=topics, points=self.points, control={'enabled':False})
+        enabled=bool(self.control and self.driver.bound())
+        catalog = dict(fixedFrame='map', topics=topics, points=self.points, control={'enabled':enabled})
+        if self.resident:
+            linked = self.linked(now)
+            if refresh or self.command_catalog is None or self.command_catalog[:3] != (linked, self.points,enabled):
+                self.command_catalog = (linked, self.points,enabled,nav_contract.catalog(
+                    self.resident=='lan_readonly', linked, self.grid.key if self.grid else None, self.points,enabled))
+            catalog['commandCatalog'] = self.command_catalog[3]
+            active=self.control.active if self.control else None
+            catalog['state'] = dict(mapId=self.grid.key if self.grid else None, tfReady=linked,
+                                    source='remote' if active else 'local', remoteControl=enabled,
+                                    activeRequestId=active['key'] if active else None,
+                                    missing=[t['topic'] for t in topics if not t['available']])
         if refresh or catalog != self.catalog:
             self.catalog = catalog
             self.snapshot(['catalog'])
@@ -409,6 +465,17 @@ def config():
     check_client()
     device = os.getenv('EDGE_DEVICE_ID', '')
     url = os.getenv('EDGE_LAN_URL', '')
+    if not device and not url:
+        file = Path.home()/'.config'/'cleanscout'/'edge.json'
+        with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o022 or info.st_size > 1024):
+                raise ValueError('LAN_CONFIG_PERMISSIONS')
+            data = json.loads(stream.read(1025))
+            if not isinstance(data,dict) or set(data) != {'deviceId','url'} or not all(isinstance(v,str) for v in data.values()):
+                raise ValueError('LAN_CONFIG_INVALID')
+            device, url = data['deviceId'], data['url']
     endpoint(url)
     if not re.fullmatch('[a-zA-Z0-9_.-]{1,64}', device) or os.getenv('EDGE_FALLBACK_URL'):
         raise ValueError('LAN_DEVICE_OR_FALLBACK')
@@ -425,18 +492,98 @@ def config():
     return device, url, token
 
 
+def pump(relay, stop, stats):
+    while not stop.is_set():
+        now = time.monotonic()
+        if now - relay.last_peer > 15:
+            raise TimeoutError('EDGE_PEER_TIMEOUT')
+        if now >= relay.next_ping:
+            relay.ws.ping()
+            relay.next_ping = now+5
+        if relay.control:
+            if relay.generation!=relay.feed.generation:
+                relay.control.stop()
+            relay.control.poll()
+        relay.tick()
+        if select.select([relay.ws.sock], [], [], .01)[0]:
+            relay.request(relay.read())
+        stats(relay)
+
+
+def supervise(mode, stop, subscribe, pose, log, stats, driver=None):
+    failures, previous = 0, None
+    while not stop.is_set():
+        try:
+            device, url, token = config()
+        except (OSError, ValueError, RecursionError):
+            if previous != 'waiting_config':
+                log('waiting_config: 检查 ~/.config/cleanscout/edge.json、edge.token 和 websocket-client 版本')
+            previous = 'waiting_config'
+            if not mode:
+                return 2
+            stop.wait(3)
+            continue
+        ws, subs, since, relay = None, [], None, None
+        try:
+            log('connecting')
+            ws = connect(url)
+            feed = Feed()
+            relay = Relay(ws, device, feed, pose, Path.home()/'.ros'/'cleanscout')
+            relay.resident = mode
+            relay.driver = driver
+            result = relay.handshake(token)
+            for topic, (kind, _) in TOPICS.items():
+                if relay.nav or topic in ('/odom','/scan'):
+                    subs.append(subscribe(topic, kind, feed))
+            since = time.monotonic()
+            relay.last_peer = since
+            log('connected: '+result)
+            pump(relay, stop, stats)
+            return 0
+        except PermissionError:
+            delay, previous = 60, 'auth_failed'
+        except (OSError, websocket.WebSocketException, ValueError, OverflowError, TypeError) as exc:
+            if since is not None and time.monotonic()-since >= 15:
+                failures = 0
+            base = (1,2,5,10,30)[min(4,failures)]
+            failures += 1
+            delay = min(30,base*random.uniform(.9,1.1))
+            previous = 'backoff: '+type(exc).__name__
+        finally:
+            if relay and relay.control:
+                relay.control.close()
+            for sub in subs:
+                sub.unregister()
+            if ws is not None:
+                ws.close(timeout=.3)
+        if not mode:
+            log(previous+'; disconnected, no retry')
+            return 1
+        log('%s; retry %.1fs' % (previous, delay))
+        stop.wait(delay)
+    return 0
+
+
 def main():
-    try:
-        device, url, token = config()
-    except (OSError, ValueError) as exc:
-        print('LAN configuration error: check websocket-client >=1.8, private IPv4 URL, ID, fallback and owner-only edge.token',
-              type(exc).__name__, file=sys.stderr)
-        return 2
-    if sys.argv[1:] == ['--check']:
+    if sys.argv[1:] == ['--catalog']:
+        print(json.dumps(nav_contract.catalog(False,False,None,[]),indent=2))
         return 0
+    if sys.argv[1:] == ['--check']:
+        try:
+            config()
+            return 0
+        except (OSError, ValueError, RecursionError):
+            print('LAN configuration unavailable', file=sys.stderr)
+            return 2
     import rospy
     import roslib.message
     import rospkg
+    args = rospy.myargv()[1:]
+    mode = None
+    if args:
+        if len(args)!=2 or args[0]!='--resident' or args[1] not in ('lan_auto','lan_readonly'):
+            return 2
+        mode = args[1]
     rospy.init_node('edge_lan_readonly')
     if (rospy.get_param('~fallback_url','')
             or any(rospy.get_param('~'+flag, False) is not False for flag in
@@ -445,38 +592,30 @@ def main():
         return 2
     sys.path.insert(0, str(Path(rospkg.RosPack().get_path('csrpi_base_bridge')) / 'scripts'))
     import rover_pose
-    ws = None
-    stage = 'CONNECT'
-    try:
-        ws = connect(url)
-        feed = Feed()
-        relay = Relay(ws, device, feed, rover_pose, Path.home()/'.ros'/'cleanscout')
-        stage = 'AUTH'
-        result = relay.handshake(token)
-        rospy.loginfo('Edge: %s', result)
-        stage = 'STREAM'
-        subs = []
-        for topic,(kind,_) in TOPICS.items():
-            if relay.nav or topic in ('/odom','/scan'):
-                cls = roslib.message.get_message_class(kind)
-                if not cls:
-                    raise ImportError(kind)
-                subs.append(rospy.Subscriber(topic, cls, feed.receive, callback_args=topic,
-                            queue_size=16 if topic in ('/tf', TF, RESULT) else 1,
-                            buff_size=MAX_BYTES if topic == '/map' else 262144))
-        while not rospy.is_shutdown():
-            relay.tick()
-            if select.select([ws.sock], [], [], .01)[0]:
-                relay.request(relay.read())
-            rospy.loginfo_throttle(15, 'LAN %s bytes=%d drops=%d peak=%d',
-                                   result, relay.total, sum(feed.drops.values()), feed.peak)
-    except Exception as exc:
-        rospy.logerr('Edge %s failed (%s); disconnected, no retry', stage, type(exc).__name__)
-        return 1
-    finally:
-        if ws is not None:
-            ws.close()
-    return 0
+    stop = Event()
+    rospy.on_shutdown(stop.set)
+
+    def subscribe(topic, kind, feed):
+        cls = roslib.message.get_message_class(kind)
+        if not cls:
+            raise ImportError(kind)
+        return rospy.Subscriber(topic, cls, feed.receive, callback_args=topic,
+                    queue_size=16 if topic in ('/tf', TF, RESULT) else 1,
+                    buff_size=MAX_BYTES if topic == '/map' else 262144)
+
+    def stats(relay):
+        rospy.loginfo_throttle(15, 'LAN bytes=%d drops=%d peak=%d',
+                               relay.total, sum(relay.feed.drops.values()), relay.feed.peak)
+
+    driver=None
+    if mode=='lan_auto' and rospy.get_param('/drive_guard/remote_nav',False) is True:
+        from ros_control import Driver
+        driver=Driver(rover_pose,Path.home()/'.ros'/'cleanscout')
+        # Wait only in the optional Edge process for guard subscriptions.
+        for _ in range(40):
+            if driver.bound() or stop.wait(.1):
+                break
+    return supervise(mode, stop, subscribe, rover_pose, rospy.loginfo, stats, driver)
 
 
 if __name__ == '__main__':

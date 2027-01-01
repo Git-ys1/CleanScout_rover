@@ -46,7 +46,9 @@ source ./tools/rover.sh
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'--unit=cleanscout-rover.scope', result.stdout)
         self.assertIn(b'bash ./run_rover.sh nav --drive', result.stdout)
-        self.assertIn(b'407-5.22-2120.yaml off 1', result.stdout)
+        self.assertIn(b'407-5.22-2120.yaml lan_auto 1', result.stdout)
+        self.assertIn(b'407-5.22-2120.yaml off 1', self.cli('--no-edge').stdout)
+        self.assertEqual(self.cli('--no-edge', '--readonly').returncode, 2)
 
     def test_refuses_bad_inputs(self):
         for args in [('other',), ('stop', 'extra')]:
@@ -66,6 +68,7 @@ source ./tools/rover.sh
         result = self.cli('lan')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'407-5.22-2120.yaml lan_readonly 1', result.stdout)
+        self.assertEqual(self.cli('--readonly').stdout, result.stdout)
         self.assertEqual(self.cli('lan', 'manual').returncode, 2)
 
     def test_stop_uses_only_named_scope(self):

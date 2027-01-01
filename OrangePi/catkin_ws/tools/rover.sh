@@ -18,19 +18,22 @@ case "${1:-}" in
     set +u
     source ./use_cleanscout_local.sh
     exec python3 -u src/csrpi_base_bridge/scripts/roundtrip.py ;;
-  lan) [[ $# == 1 ]] || exit 2
-    unset EDGE_DEVICE_TOKEN ;;
+  lan|--readonly|--no-edge) [[ $# == 1 ]] || exit 2 ;;
   pose|mark|points|locate|detour|go|cancel)
     set +u
     source ./use_cleanscout_local.sh
     exec timeout 30 python3 src/csrpi_base_bridge/scripts/rover_pose.py "$@" ;;
   "") ;;
-  *) echo '用法：rover [lan|stop|cancel|pose|mark 名称 [--replace]|go 名称|points|locate|detour|roundtrip]' >&2; exit 2 ;;
+  *) echo '用法：rover [--readonly (同 lan)|--no-edge|stop|cancel|pose|mark 名称 [--replace]|go 名称|points|locate|detour|roundtrip]' >&2; exit 2 ;;
 esac
 export CLEANSCOUT_AUTOLOC="${CLEANSCOUT_AUTOLOC:-true}"
 export CLEANSCOUT_GUARDED_REVERSE=true
-export EDGE_MODE=off START_RVIZ=1 MAP_FILE=407-5.22-2120.yaml
-if [[ "${1:-}" == lan ]]; then export EDGE_MODE=lan_readonly; fi
+unset EDGE_DEVICE_TOKEN
+export EDGE_MODE=lan_auto START_RVIZ=1 MAP_FILE=407-5.22-2120.yaml
+case "${1:-}" in
+  lan|--readonly) EDGE_MODE=lan_readonly ;;
+  --no-edge) EDGE_MODE=off ;;
+esac
 export RVIZ_CONFIG="$HOME/Desktop/my.rviz"
 [[ -n "${DISPLAY:-}" ]] || { echo '请在香橙派桌面终端启动。' >&2; exit 1; }
 [[ -s "$RVIZ_CONFIG" && -r "$RVIZ_CONFIG" ]] || { echo "无法读取 $RVIZ_CONFIG" >&2; exit 1; }
